@@ -1,5 +1,7 @@
 # 文件下载助手
 
+[![Build IPA](https://github.com/caz0203/XSjiasu/actions/workflows/build.yml/badge.svg)](https://github.com/caz0203/XSjiasu/actions/workflows/build.yml)
+
 **粘贴一个链接，剩下的交给它。**
 
 一个自建的 iOS 16+ 通用链接解析 / 预览 / 高速下载 App：网盘分享（可进文件夹挑文件）、短视频、网页视频、GitHub、磁力链接，一个入口搞定。
