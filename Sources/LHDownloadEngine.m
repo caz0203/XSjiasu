@@ -1,0 +1,745 @@
+#import "LHDownloadInternal.h"
+#import <CommonCrypto/CommonCrypto.h>
+#import <limits.h>
+#import <fcntl.h>
+#import <unistd.h>
+#import <errno.h>
+
+static char kLHConnKey;
+static char kLHProbeKey;
+static char kLHProbeRangedKey;
+static char kLHProbeHeadersKey;
+
+@interface LHDownloadManager (EnginePrivate)
+- (void)probeOnce:(NSString *)url headers:(NSDictionary *)headers ranged:(BOOL)ranged completion:(void (^)(long long size, BOOL ranges, NSString *mime, NSString *name, NSURL *finalURL))completion;
+- (void)launchPiece:(LHJob *)job index:(NSInteger)idx;
+- (NSInteger)nextPieceIndex:(LHJob *)job;
+- (BOOL)allPiecesFinished:(LHJob *)job;
+- (void)retryPiece:(LHJob *)job index:(NSInteger)idx after:(double)delay;
+- (void)finalizeJob:(LHJob *)job;
+- (void)switchToSingleStream:(LHTask *)task;
+- (void)buildPiecesForJob:(LHJob *)job;
+- (void)splitRemaining:(LHJob *)job total:(long long)total;
+- (long long)pieceSizeForTotal:(long long)total connections:(NSInteger)n;
+@end
+
+@implementation LHDownloadManager (Engine)
+
+#pragma mark - 探测
+
+- (void)probe:(NSString *)url headers:(nullable NSDictionary *)headers completion:(void (^)(long long size, BOOL ranges, NSString *mime, NSString *name, NSURL *finalURL))completion {
+    // 命中预探测缓存：解析阶段已经探过，这里直接回调，省掉一次 DNS/TCP/TLS + 一次往返
+    NSDictionary *hit = [self cachedProbeForURL:url];
+    if (hit) {
+        long long size = [hit[@"size"] longLongValue];
+        BOOL ranges = [hit[@"ranges"] boolValue];
+        NSString *mime = hit[@"mime"] ?: @"";
+        NSString *name = hit[@"name"] ?: @"";
+        NSURL *finalURL = [hit[@"url"] isKindOfClass:NSURL.class] ? hit[@"url"] : [NSURL URLWithString:url];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(size, ranges, mime, name, finalURL);
+        });
+        return;
+    }
+    [self probeOnce:url headers:headers ?: @{} ranged:YES completion:completion];
+}
+
+- (void)probeOnce:(NSString *)url headers:(NSDictionary *)headers ranged:(BOOL)ranged completion:(void (^)(long long, BOOL, NSString *, NSString *, NSURL *))completion {
+    NSMutableURLRequest *req = [LHHTTP requestWithURL:url headers:headers];
+    if (ranged) [req setValue:@"bytes=0-1" forHTTPHeaderField:@"Range"];
+    [req setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
+    req.timeoutInterval = 20;
+    NSURLSessionDataTask *t = [self.session dataTaskWithRequest:req];
+    t.taskDescription = @"__probe__";
+    objc_setAssociatedObject(t, &kLHProbeKey, [completion copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(t, &kLHProbeRangedKey, @(ranged), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(t, &kLHProbeHeadersKey, headers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [t resume];
+}
+
+#pragma mark - 准备任务
+
+- (long long)pieceSizeForTotal:(long long)total connections:(NSInteger)n {
+    if (total <= 0) return 8 * 1024 * 1024;
+    // 每条连接约 12 片：片太多请求开销大，片太少尾部会剩一条连接收尾
+    long long want = total / (MAX(1, n) * 12);
+    long long piece = MAX(128 * 1024LL, MIN(8 * 1024 * 1024LL, want));
+    // 最多 4096 片，免得小片把内存和调度撑爆
+    if (piece > 0 && total / piece > 4096) piece = (total + 4095) / 4096;
+    return MAX(128 * 1024LL, piece);
+}
+
+- (void)buildPiecesForJob:(LHJob *)job {
+    long long total = job.task.totalSize;
+    [job.pieces removeAllObjects];
+    if (total <= 0) {
+        LHSegment *s = [LHSegment new];
+        s.start = 0; s.end = -1; s.received = 0;
+        [job.pieces addObject:s];
+        job.singleStream = YES;
+        return;
+    }
+    long long piece = [self pieceSizeForTotal:total connections:MAX(1, [LHStore shared].segmentCount)];
+    long long pos = 0;
+    while (pos < total) {
+        LHSegment *s = [LHSegment new];
+        s.start = pos;
+        s.end = MIN(total - 1, pos + piece - 1);
+        s.received = 0;
+        [job.pieces addObject:s];
+        pos = s.end + 1;
+    }
+}
+
+/// 旧的整段任务（或上次退出的任务）按当前分片大小重新切开，先完成的连接可以继续领活
+- (void)splitRemaining:(LHJob *)job total:(long long)total {
+    if (job.pieces.count == 0) { [self buildPiecesForJob:job]; return; }
+    if (total <= 0) { job.singleStream = YES; return; }
+    long long piece = [self pieceSizeForTotal:total connections:MAX(1, [LHStore shared].segmentCount)];
+    NSMutableArray<LHSegment *> *out = [NSMutableArray array];
+    for (LHSegment *p in job.pieces) {
+        if (p.end < 0) { job.singleStream = YES; return; }
+        if ([p finished]) { [out addObject:p]; continue; }
+        long long from = p.start + p.received;
+        long long to = p.end;
+        if (from > to) { [out addObject:p]; continue; }
+        // 已下载部分单独保留，保证总进度不丢
+        if (p.received > 0) {
+            LHSegment *done = [LHSegment new];
+            done.start = p.start;
+            done.end = from - 1;
+            done.received = from - p.start;
+            [out addObject:done];
+        }
+        long long pos = from;
+        while (pos <= to) {
+            LHSegment *s = [LHSegment new];
+            s.start = pos;
+            s.end = MIN(to, pos + piece - 1);
+            s.received = 0;
+            [out addObject:s];
+            pos = s.end + 1;
+        }
+    }
+    job.pieces = out;
+    if (out.count == 0) [self buildPiecesForJob:job];
+}
+
+- (void)prepareJobForTask:(LHTask *)task resume:(BOOL)resume {
+    // schedQueue
+    if (!task || task.state != LHTaskStateRunning) return;
+    LHJob *old = self.jobs[task.taskId];
+    if (old) {
+        if (!old.closed && old.active > 0) return;
+        [self closeJobFile:old];
+        [self.jobs removeObjectForKey:task.taskId];
+    }
+    [self ensureFileForTask:task];
+    if (task.filePath.length == 0) { [self failTask:task message:@"无法创建下载文件"]; return; }
+
+    LHJob *job = [LHJob new];
+    job.task = task;
+    job.path = task.filePath;
+    // 复制一份：主线程可能正在序列化任务，结构性修改只在私有数组上做
+    job.pieces = [task.segments mutableCopy] ?: [NSMutableArray array];
+    // 远端文件变了（尺寸对不上旧的片边界）：旧进度全部作废，从 0 重来
+    if (task.totalSize > 0 && job.pieces.count) {
+        for (LHSegment *s in job.pieces) {
+            if (s.end < 0 || s.end >= task.totalSize || s.start >= task.totalSize) {
+                job.pieces = [NSMutableArray array];
+                task.received = 0;
+                break;
+            }
+        }
+    }
+    job.singleStream = !(task.supportsRange && task.totalSize > 0);
+    if (!job.singleStream) [self splitRemaining:job total:task.totalSize];
+    if (job.pieces.count == 0) [self buildPiecesForJob:job];
+    task.segments = job.pieces;
+    if (job.singleStream) {
+        LHSegment *s = [LHSegment new];
+        s.start = 0; s.end = -1; s.received = 0;
+        job.pieces = [@[s] mutableCopy];
+        task.segments = job.pieces;
+        job.singleStream = YES;
+    }
+
+    NSInteger base = MAX(1, MIN((NSInteger)[LHStore shared].segmentCount, 32));
+    job.baseTarget = base;
+    NSInteger remaining = 0;
+    for (LHSegment *s in job.pieces) if (![s finished]) remaining++;
+    job.target = MIN(base, MAX(1, remaining));
+    job.cursor = 0;
+    job.lastBytes = task.received;
+    job.lastAdapt = CACurrentMediaTime();
+    job.lastActivity = CACurrentMediaTime();
+    job.preempts = 0;
+    job.sheds = 0;
+    job.lastShed = 0;
+    job.ttfb = 0;
+    // 续传校验用：探测时记下的 ETag / Last-Modified
+    NSDictionary *probeInfo = [self cachedProbeForURL:task.urlString];
+    if ([probeInfo[@"validator"] isKindOfClass:NSString.class]) {
+        NSString *v = probeInfo[@"validator"];
+        job.validator = v.length ? v : nil;
+    }
+
+    LHFileWriter *writer = [[LHFileWriter alloc] initWithPath:job.path size:task.totalSize];
+    if (!writer) {
+        [self failTask:task message:[NSString stringWithFormat:@"无法写入文件（errno %d）", errno]];
+        return;
+    }
+    job.writer = writer;
+
+    long long sum = 0;
+    for (LHSegment *s in job.pieces) sum += s.received;
+    task.received = sum;
+    task.plannedConnections = job.target;
+    task.activeConnections = 0;
+    self.jobs[task.taskId] = job;
+
+    [self pumpJob:job];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self beginBackgroundGrace]; });
+}
+
+#pragma mark - 调度
+
+- (NSInteger)nextPieceIndex:(LHJob *)job {
+    NSInteger i = job.cursor;
+    while (i < (NSInteger)job.pieces.count) {
+        if (![job.pieces[i] finished]) return i;
+        i++;
+    }
+    job.cursor = i;
+    return -1;
+}
+
+- (BOOL)allPiecesFinished:(LHJob *)job {
+    for (LHSegment *s in job.pieces) if (![s finished]) return NO;
+    return YES;
+}
+
+- (void)pumpJob:(LHJob *)job {
+    if (!job || job.closed) return;
+    LHTask *task = job.task;
+    if (!task || task.state != LHTaskStateRunning) return;
+    if (job.target < 1) job.target = 1;
+
+    NSInteger guard = 0;
+    while (job.active < job.target && guard++ < 1024) {
+        NSInteger idx = [self nextPieceIndex:job];
+        if (idx < 0) break;
+        job.cursor = idx + 1;
+        if ([job.pieces[idx] finished]) continue;
+        [self launchPiece:job index:idx];
+    }
+    task.activeConnections = job.active;
+    task.plannedConnections = job.target;
+
+    if (job.active == 0 && !job.closed) {
+        if ([self allPiecesFinished:job]) {
+            [self finalizeJob:job];
+        }
+    }
+}
+
+- (void)launchPiece:(LHJob *)job index:(NSInteger)idx {
+    LHTask *task = job.task;
+    if (!task || job.closed || idx < 0 || idx >= (NSInteger)job.pieces.count) return;
+    LHSegment *p = job.pieces[idx];
+    long long from = job.singleStream ? 0 : (p.start + p.received);
+    long long to = job.singleStream ? -1 : p.end;
+    if (to >= 0 && from > to) return;
+
+    NSMutableURLRequest *req = [LHHTTP requestWithURL:task.urlString headers:task.headers];
+    if (to >= 0) {
+        [req setValue:[NSString stringWithFormat:@"bytes=%lld-%lld", from, to] forHTTPHeaderField:@"Range"];
+    }
+    // 续传时校验远端文件没变：变了服务器会回 200，按单流/重下处理，避免拼出坏文件
+    if (job.validator.length && from > 0) {
+        [req setValue:job.validator forHTTPHeaderField:@"If-Range"];
+    }
+    // 不要压缩：二进制媒体被 gzip 只会增加 CPU 与出错概率
+    [req setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
+    req.timeoutInterval = 25;
+
+    NSURLSessionDataTask *dt = [self.session dataTaskWithRequest:req];
+    LHPieceConn *c = [LHPieceConn new];
+    c.offset = from;
+    c.flushed = from;
+    c.pending = [NSMutableData dataWithCapacity:256 * 1024];
+    c.remaining = job.singleStream ? LLONG_MAX : (to - from + 1);
+    c.pieceIndex = idx;
+    c.task = task;
+    c.job = job;
+    c.startedAt = CACurrentMediaTime();
+    c.lastTick = from;
+    objc_setAssociatedObject(dt, &kLHConnKey, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dt.taskDescription = task.taskId;
+
+    [job.conns addObject:dt];
+    job.active++;
+    job.lastActivity = CACurrentMediaTime();
+    [dt resume];
+}
+
+- (void)retryPiece:(LHJob *)job index:(NSInteger)idx after:(double)delay {
+    LHTask *task = job.task;
+    if (!task || job.closed) return;
+    job.pendingRetries++;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), self.schedQueue, ^{
+        job.pendingRetries = MAX(0, job.pendingRetries - 1);
+        if (job.closed || task.state != LHTaskStateRunning) return;
+        if (job.singleStream) {
+            LHSegment *p = job.pieces.firstObject;
+            if (p) {
+                p.received = 0;
+                p.start = 0;
+                p.end = -1;
+            }
+            [job.writer truncateTo:0];
+            task.received = 0;
+        }
+        [self launchPiece:job index:idx];
+        [self pumpJob:job];
+    });
+}
+
+- (void)finalizeJob:(LHJob *)job {
+    if (!job || job.closed) return;
+    LHTask *task = job.task;
+    job.closed = YES;
+    [job.conns removeAllObjects];
+    [self.jobs removeObjectForKey:task.taskId];
+    // 排空已排队的写入再 fsync，finishTask 读到的文件大小才是真实值
+    [job.writer finish];
+    if (task.totalSize > 0) task.segments = [NSMutableArray array];  // 已完成，指针替换避免与主线程枚举冲突
+    [self finishTask:task];
+}
+
+- (void)closeJobFile:(LHJob *)job {
+    if (!job) return;
+    job.closed = YES;
+    BOOL hadConns = job.conns.count > 0;
+    for (NSURLSessionDataTask *dt in [job.conns copy]) [dt cancel];
+    job.active = 0;
+    job.target = 0;
+    if (!hadConns) {
+        [job.writer close];
+    } else {
+        // 每条连接在 didComplete 里还要把内存里攒的尾巴落盘，等它们回来再关；
+        // 5 秒兜底，防止取消回调不来时 fd 一直开着。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), self.schedQueue, ^{
+            [job.writer close];
+        });
+    }
+}
+
+- (void)cancelJobForTask:(LHTask *)task {
+    if (!task) return;
+    NSString *tid = [task.taskId copy];
+    dispatch_async(self.schedQueue, ^{
+        LHJob *job = self.jobs[tid];
+        if (job) {
+            [self closeJobFile:job];
+            [self.jobs removeObjectForKey:tid];
+        }
+        task.activeConnections = 0;
+    });
+    NSString *prefix = [task.taskId stringByAppendingString:@"|"];
+    [self.session getAllTasksWithCompletionHandler:^(NSArray<__kindof NSURLSessionTask *> *tasks) {
+        for (NSURLSessionTask *t in tasks) {
+            if ([t.taskDescription isEqualToString:task.taskId] || [t.taskDescription hasPrefix:prefix]) [t cancel];
+        }
+    }];
+}
+
+- (void)switchToSingleStream:(LHTask *)task {
+    // schedQueue
+    LHJob *job = self.jobs[task.taskId];
+    if (job) {
+        [self closeJobFile:job];
+        [self.jobs removeObjectForKey:task.taskId];
+    }
+    task.supportsRange = NO;
+    task.segments = [NSMutableArray array];
+    // 旧连接还在把尾巴写进同一个文件，等它们收尾再开新流
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), self.schedQueue, ^{
+        [self prepareJobForTask:task resume:NO];
+    });
+}
+
+- (void)adaptiveTick {
+    dispatch_async(self.schedQueue, ^{
+        LHStore *store = [LHStore shared];
+        NSInteger base = MAX(1, MIN((NSInteger)store.segmentCount, 32));
+        BOOL smart = store.smartBoost;
+        CFTimeInterval now = CACurrentMediaTime();
+        for (NSString *tid in [self.jobs allKeys]) {
+            LHJob *job = self.jobs[tid];
+            LHTask *task = job.task;
+            if (!task || task.state != LHTaskStateRunning || job.closed) continue;
+            double delta = MAX(0, (double)task.received - job.lastBytes);
+            job.lastBytes = task.received;
+
+            if (smart && job.active >= job.target && job.target < 32 && job.target < base + 16) {
+                BOOL improving = delta > job.lastSpeed * 1.03 && delta > 512 * 1024;
+                job.boostStreak = improving ? job.boostStreak + 1 : 0;
+                if (job.boostStreak >= 2) {
+                    job.target = MIN(32, MIN(base + 16, job.target + 4));
+                    job.boostStreak = 0;
+                    [self pumpJob:job];
+                }
+            }
+            job.lastSpeed = delta;
+
+            // 逐连接测速：给抢占（首字节不来）和剔除（慢连接）提供依据
+            NSMutableArray<NSNumber *> *speeds = [NSMutableArray array];
+            for (NSURLSessionDataTask *dt in [job.conns copy]) {
+                LHPieceConn *c = objc_getAssociatedObject(dt, &kLHConnKey);
+                if (!c) continue;
+                double d = MAX(0, (double)(c.offset - c.lastTick));
+                c.lastTick = c.offset;
+                c.speed = c.speed > 0 ? c.speed * 0.45 + d * 0.55 : d;
+                c.stalls = (d <= 0 && c.gotFirstByte) ? c.stalls + 1 : 0;
+                if (c.gotFirstByte && c.speed > 0) [speeds addObject:@(c.speed)];
+            }
+            double median = 0;
+            if (speeds.count) {
+                [speeds sortUsingSelector:@selector(compare:)];
+                median = [speeds[speeds.count / 2] doubleValue];
+            }
+
+            // ① 首字节迟迟不来：让新连接接管这片（MDM 的 preempt）
+            if (!job.singleStream && job.preempts < 24) {
+                double grace = job.ttfb > 0 ? MAX(1.2, MIN(4.0, job.ttfb * 6.0)) : 3.0;
+                NSInteger kicked = 0;
+                for (NSURLSessionDataTask *dt in [job.conns copy]) {
+                    if (kicked >= 2) break;
+                    LHPieceConn *c = objc_getAssociatedObject(dt, &kLHConnKey);
+                    if (!c || c.gotFirstByte || c.preempted || c.shed) continue;
+                    if (now - c.startedAt < grace) continue;
+                    if ([job.retries[@(c.pieceIndex)] integerValue] >= 2) continue;
+                    c.preempted = YES;
+                    job.cursor = MIN(job.cursor, MAX(0, c.pieceIndex));
+                    job.preempts++;
+                    [dt cancel];
+                    kicked++;
+                }
+            }
+
+            // ② 慢连接剔除：低于同批中位数 1/4、剩余还多，就断开重连换个服务端 slot（MDM 的 shed_slow）
+            if (!job.singleStream && job.sheds < 40 && median > 0 && now - job.lastShed > 2.0) {
+                for (NSURLSessionDataTask *dt in [job.conns copy]) {
+                    LHPieceConn *c = objc_getAssociatedObject(dt, &kLHConnKey);
+                    if (!c || !c.gotFirstByte || c.shed || c.preempted) continue;
+                    if (now - c.startedAt < 3.0) continue;
+                    if (c.speed > median / 4.0) continue;
+                    if (c.remaining < 1024 * 1024) continue;
+                    c.shed = YES;
+                    job.lastShed = now;
+                    job.sheds++;
+                    [dt cancel];
+                    break;
+                }
+            }
+
+            // ③ 中途卡死：8 秒一个字节都没来，踢掉重连（已收到的字节保留）
+            if (!job.singleStream && job.sheds < 40 && now - job.lastShed > 2.0) {
+                for (NSURLSessionDataTask *dt in [job.conns copy]) {
+                    LHPieceConn *c = objc_getAssociatedObject(dt, &kLHConnKey);
+                    if (!c || !c.gotFirstByte || c.shed || c.preempted) continue;
+                    if (c.stalls < 8) continue;
+                    c.shed = YES;
+                    job.lastShed = now;
+                    job.sheds++;
+                    [dt cancel];
+                    break;
+                }
+            }
+
+            // 429/503 打击：降线程并冷却，避免被服务端拉黑
+            if (job.errorBurst >= 2 && now - job.lastErrorAt < 6) {
+                job.target = MAX(4, MIN(job.target, base));
+                job.errorBurst = 0;
+                job.lastSpeed = 0;
+            }
+
+            // 看门狗：连接全没了但还有未完成分片
+            if (job.active == 0 && job.pendingRetries == 0 && !job.closed && now - job.lastActivity > 8) {
+                if ([self allPiecesFinished:job]) {
+                    [self finalizeJob:job];
+                } else {
+                    NSInteger idx = [self nextPieceIndex:job];
+                    if (idx < 0) {
+                        [self failTask:task message:@"连接中断，请点击重试"];
+                        [self closeJobFile:job];
+                        [self.jobs removeObjectForKey:tid];
+                    }
+                }
+            }
+        }
+    });
+}
+
+#pragma mark - NSURLSession
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    NSHTTPURLResponse *r = (NSHTTPURLResponse *)response;
+
+    if ([dataTask.taskDescription isEqualToString:@"__probe__"]) {
+        void (^cb)(long long, BOOL, NSString *, NSString *, NSURL *) = objc_getAssociatedObject(dataTask, &kLHProbeKey);
+        BOOL ranged = [objc_getAssociatedObject(dataTask, &kLHProbeRangedKey) boolValue];
+        long long size = 0;
+        BOOL ranges = NO;
+        if (r.statusCode == 206) {
+            NSString *cr = [r valueForHTTPHeaderField:@"Content-Range"];
+            NSString *total = [[cr componentsSeparatedByString:@"/"] lastObject];
+            size = total.longLongValue;
+            ranges = size > 0;
+        } else if (r.statusCode >= 200 && r.statusCode < 400) {
+            size = r.expectedContentLength > 0 ? r.expectedContentLength : [r valueForHTTPHeaderField:@"Content-Length"].longLongValue;
+            NSString *ar = [r valueForHTTPHeaderField:@"Accept-Ranges"] ?: @"";
+            ranges = [ar.lowercaseString containsString:@"bytes"] && size > 0;
+        }
+        NSString *mime = r.MIMEType ?: [r valueForHTTPHeaderField:@"Content-Type"] ?: @"";
+        NSString *name = nil;
+        NSString *cd = [r valueForHTTPHeaderField:@"Content-Disposition"];
+        if (cd.length) {
+            name = [LHTools firstMatch:@"filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)" in:cd group:1];
+            if (name.length) name = [name stringByRemovingPercentEncoding];
+            if (!name.length) name = [LHTools firstMatch:@"filename\\s*=\\s*\"?([^\";]+)" in:cd group:1];
+        }
+        NSURL *finalURL = r.URL ?: dataTask.currentRequest.URL;
+        NSDictionary *headers = objc_getAssociatedObject(dataTask, &kLHProbeHeadersKey);
+
+        // 结果入缓存：解析阶段预热过的话，点下载时直接命中，不再等探测
+        NSString *probeURL = dataTask.originalRequest.URL.absoluteString ?: dataTask.currentRequest.URL.absoluteString ?: @"";
+        NSString *validator = [r valueForHTTPHeaderField:@"ETag"] ?: [r valueForHTTPHeaderField:@"Last-Modified"] ?: @"";
+        if (probeURL.length && size > 0) {
+            [self storeProbe:@{@"size": @(size),
+                               @"ranges": @(ranges),
+                               @"mime": mime ?: @"",
+                               @"name": name ?: @"",
+                               @"url": finalURL ?: [NSURL URLWithString:probeURL],
+                               @"validator": validator}
+                      forURL:probeURL];
+        }
+        objc_setAssociatedObject(dataTask, &kLHProbeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(dataTask, &kLHProbeHeadersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // 206 的响应体只有 2 字节：让它正常读完，连接会回到 keep-alive 池，下载时直接复用
+        completionHandler(r.statusCode == 206 ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
+
+        // Range 探测被拒（405/400/无长度）时，用普通 GET 再探一次拿 Content-Length
+        if (ranged && (r.statusCode >= 400 || size <= 0) && !(r.statusCode == 401 || r.statusCode == 403)) {
+            NSString *retryURL = r.URL.absoluteString ?: dataTask.currentRequest.URL.absoluteString;
+            if (retryURL.length && cb) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self probeOnce:retryURL headers:headers ?: @{} ranged:NO completion:cb];
+                });
+            }
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (cb) cb(size, ranges, mime, name, finalURL);
+        });
+        return;
+    }
+
+    LHPieceConn *c = objc_getAssociatedObject(dataTask, &kLHConnKey);
+    if (!c) { completionHandler(NSURLSessionResponseAllow); return; }
+    LHTask *task = c.task;
+    LHJob *job = c.job;
+    NSString *rangeHeader = [dataTask.currentRequest valueForHTTPHeaderField:@"Range"];
+
+    // 请求了 Range 却返回 200：要么服务器不支持分段，要么续传的 If-Range 校验失败（文件变了）
+    if (r.statusCode == 200 && !job.singleStream && rangeHeader.length) {
+        completionHandler(NSURLSessionResponseCancel);
+        BOOL changed = (job.validator.length > 0 && task.received > 0);
+        dispatch_async(self.schedQueue, ^{
+            if (changed) {
+                [self invalidateProbeForURL:task.urlString];
+                task.segments = [NSMutableArray array];
+                task.received = 0;
+                LHJob *j = self.jobs[task.taskId];
+                if (j) { [self closeJobFile:j]; [self.jobs removeObjectForKey:task.taskId]; }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), self.schedQueue, ^{
+                    [self prepareJobForTask:task resume:NO];
+                });
+            } else {
+                [self switchToSingleStream:task];
+            }
+        });
+        return;
+    }
+
+    // 206 的起点必须和我们要的一致，否则写盘会错位
+    if (r.statusCode == 206 && rangeHeader.length && !job.singleStream) {
+        NSString *cr = [r valueForHTTPHeaderField:@"Content-Range"];
+        long long startAt = -1;
+        if (cr.length) {
+            NSString *span = [[cr componentsSeparatedByString:@" "] lastObject];
+            startAt = [[[span componentsSeparatedByString:@"-"] firstObject] longLongValue];
+        }
+        if (startAt >= 0 && startAt != c.offset) {
+            completionHandler(NSURLSessionResponseCancel);
+            dispatch_async(self.schedQueue, ^{
+                job.cursor = MIN(job.cursor, MAX(0, c.pieceIndex));
+            });
+            return;
+        }
+    }
+
+    // 遇到限流/无权限：记一次错误，让自适应降线程
+    if (r.statusCode == 429 || r.statusCode == 503 || r.statusCode == 403) {
+        dispatch_async(self.schedQueue, ^{
+            job.errorBurst++;
+            job.lastErrorAt = CACurrentMediaTime();
+        });
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    LHPieceConn *c = objc_getAssociatedObject(dataTask, &kLHConnKey);
+    if (!c) return;
+    LHTask *task = c.task;
+    LHJob *job = c.job;
+    if (!task || !job || job.closed || task.state != LHTaskStateRunning) return;
+
+    long long n = (long long)data.length;
+    if (n <= 0) return;
+    if (c.remaining < n) n = c.remaining;
+    if (n <= 0) return;
+
+    c.offset += n;
+    c.remaining -= n;
+    if (!c.gotFirstByte) {
+        c.gotFirstByte = YES;
+        double first = CACurrentMediaTime() - c.startedAt;
+        if (job.ttfb <= 0) job.ttfb = MAX(0.05, first);
+    }
+
+    // 攒够 256KB 再落盘：高速时 pwrite 次数降到 1/8，CPU 和锁竞争都省下来
+    if (n == (long long)data.length) {
+        [c.pending appendData:data];
+    } else {
+        [c.pending appendData:[data subdataWithRange:NSMakeRange(0, (NSUInteger)n)]];
+    }
+    if (c.pending.length >= 256 * 1024) {
+        [job.writer write:c.pending at:c.flushed];
+        c.flushed += (long long)c.pending.length;
+        [c.pending setLength:0];
+    }
+
+    if (c.pieceIndex >= 0 && c.pieceIndex < (NSInteger)job.pieces.count) {
+        LHSegment *p = job.pieces[c.pieceIndex];
+        p.received += n;
+        long long cap = p.end >= 0 ? (p.end - p.start + 1) : LLONG_MAX;
+        if (p.received > cap) p.received = cap;
+    }
+    task.received += n;
+    task.activeConnections = job.active;
+    [self notifyThrottled:NO];
+    [self scheduleSave];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)sessionTask didCompleteWithError:(NSError *)error {
+    if ([sessionTask.taskDescription isEqualToString:@"__probe__"]) return;
+    LHPieceConn *c = objc_getAssociatedObject(sessionTask, &kLHConnKey);
+    if (!c) return;
+    objc_setAssociatedObject(sessionTask, &kLHConnKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    LHTask *task = c.task;
+    LHJob *job = c.job;
+    NSInteger idx = c.pieceIndex;
+    NSHTTPURLResponse *r = (NSHTTPURLResponse *)sessionTask.response;
+    NSInteger status = r.statusCode;
+    BOOL httpError = (status >= 400);
+
+    dispatch_async(self.schedQueue, ^{
+        [job.conns removeObject:(NSURLSessionDataTask *)sessionTask];
+        job.active = MAX(0, job.active - 1);
+        task.activeConnections = job.active;
+
+        // 先把这条连接压在内存里的尾巴落盘，再谈分片记账
+        if (c.pending.length > 0) {
+            [job.writer write:c.pending at:c.flushed];
+            c.flushed += (long long)c.pending.length;
+            [c.pending setLength:0];
+        }
+
+        if (!task) return;
+        if (job.closed) {
+            // 最后一条连接报告完毕再关文件，保证每段尾巴都落了盘
+            if (job.conns.count == 0) [job.writer close];
+            return;
+        }
+        if (task.state != LHTaskStateRunning) return;
+
+        // 被抢占 / 被剔除：不算失败，直接把这片的剩余部分放回队列
+        if (c.preempted || c.shed) {
+            LHSegment *sp = (idx >= 0 && idx < (NSInteger)job.pieces.count) ? job.pieces[idx] : nil;
+            if (sp && c.shed && c.offset > sp.start && c.offset <= sp.end) {
+                sp.start = c.offset;   // 已收到的字节保留，从断点续
+                sp.received = 0;
+                job.cursor = MIN(job.cursor, MAX(0, idx));
+            } else if (c.preempted) {
+                job.cursor = MIN(job.cursor, MAX(0, idx));
+            } else if (sp && [sp finished] && !httpError) {
+                [job.retries removeObjectForKey:@(idx)];
+            }
+            job.lastActivity = CACurrentMediaTime();
+            [self pumpJob:job];
+            return;
+        }
+
+        LHSegment *p = (idx >= 0 && idx < (NSInteger)job.pieces.count) ? job.pieces[idx] : nil;
+        if (job.singleStream && !error && p) {
+            if (p.received <= 0) {
+                [self failTask:task message:@"服务器返回空内容"];
+                [self closeJobFile:job];
+                [self.jobs removeObjectForKey:task.taskId];
+                return;
+            }
+            p.end = p.start + p.received - 1;   // 单流结束：没有 Range 可对齐，用实际字节数收尾
+            task.totalSize = p.received;
+        }
+        BOOL complete = p && [p finished] && !httpError;
+
+        job.lastActivity = CACurrentMediaTime();
+        if (complete && !error) {
+            [job.retries removeObjectForKey:@(idx)];
+            [self pumpJob:job];
+            return;
+        }
+
+        NSInteger attempts = [job.retries[@(idx)] integerValue];
+        if (attempts >= 6 || status == 416) {
+            if (status == 416) {
+                // 服务器认为范围非法：目标文件可能已变化
+                [self invalidateProbeForURL:task.urlString];
+                [self failTask:task message:@"文件已变化，请重新解析下载"];
+            } else {
+                [self failTask:task message:(error.localizedDescription.length ? error.localizedDescription : [NSString stringWithFormat:@"连接失败（HTTP %ld）", (long)status])];
+            }
+            [self closeJobFile:job];
+            [self.jobs removeObjectForKey:job.task.taskId];
+            return;
+        }
+        job.retries[@(idx)] = @(attempts + 1);
+
+        // 第一次立刻重试（多半是偶发 RST）；之后 0.5s 起指数退避，封顶 8s
+        double delay = (attempts == 0) ? 0.08 : MIN(8.0, 0.5 * pow(2.0, (double)(attempts - 1)));
+        NSString *retryAfter = [r valueForHTTPHeaderField:@"Retry-After"];
+        if (retryAfter.length) {
+            double secs = retryAfter.doubleValue;
+            if (secs > 0) delay = MIN(30.0, MAX(delay, secs));
+        }
+        if (status == 429 || status == 503) delay = MAX(delay, 2.0);
+        if (httpError && status != 429 && status != 503 && attempts >= 2) delay = MAX(delay, 1.5);
+        [self retryPiece:job index:idx after:delay];
+    });
+}
+
+@end

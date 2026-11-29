@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ipa binary
+*.json text
+*.plist text
+*.sh text eol=lf
+*.yml text eol=lf

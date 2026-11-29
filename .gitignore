@@ -1,0 +1,29 @@
+# ---- 构建产物 ----
+build/
+out/
+DerivedData/
+*.o
+*.ipa
+*.xcarchive
+*.dSYM/
+*.dSYM.zip
+
+# ---- Xcode / XcodeGen 生成物 ----
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.hmap
+*.ipa.tmp
+
+# ---- 本机私有配置：真实 Token 只活在这一个文件里 ----
+Sources/LHSecrets.local.h
+
+# ---- 系统与编辑器 ----
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "updated": "2026-11-29",
+  "note": "内置解析规则。pattern 为正则，template 中用 $1 $2 引用捕获组；hosts 支持前缀 \"re:\" 表示正则。",
+  "rules": [
+    {
+      "id": "douyin",
+      "name": "抖音",
+      "kind": "shortvideo",
+      "hosts": ["v.douyin.com", "www.douyin.com", "m.douyin.com", "www.iesdouyin.com", "iesdouyin.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["\"desc\"\\s*:\\s*\"([^\"]{2,200})\"", "<title>([^<]{2,120})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"play_addr\"\\s*:\\s*\\{[^{}]{0,6000}?\"url_list\"\\s*:\\s*\\[\\s*\"([^\"]+)\"", "label": "无水印", "kind": "mp4"},
+        {"pattern": "\"play_addr_h264\"\\s*:\\s*\\{[^{}]{0,6000}?\"url_list\"\\s*:\\s*\\[\\s*\"([^\"]+)\"", "label": "H264", "kind": "mp4"},
+        {"pattern": "\"uri\"\\s*:\\s*\"(v0[0-9a-zA-Z]{3,})\"", "template": "https://aweme.snssdk.com/aweme/v1/play/?video_id=$1&ratio=1080p&line=0", "label": "备用线路", "kind": "mp4"}
+      ],
+      "note": "抖音风控较频繁，若解析失败请点「浏览器嗅探」，在页面里点一次播放即可抓到地址。"
+    },
+    {
+      "id": "kuaishou",
+      "name": "快手",
+      "kind": "shortvideo",
+      "hosts": ["v.kuaishou.com", "www.kuaishou.com", "v.m.chenzhongtech.com", "chenzhongtech.com", "kuaishouapp.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["\"caption\"\\s*:\\s*\"([^\"]{2,200})\"", "<title>([^<]{2,120})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"srcNoMark\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "无水印", "kind": "mp4"},
+        {"pattern": "\"mainMvUrls\"\\s*:\\s*\\[\\s*\\{[^}]{0,400}?\"url\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "主线路", "kind": "mp4"},
+        {"pattern": "\"photoUrl\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "备用", "kind": "mp4"}
+      ]
+    },
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "kind": "shortvideo",
+      "hosts": ["xhslink.com", "www.xiaohongshu.com", "xiaohongshu.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["\"title\"\\s*:\\s*\"([^\"]{2,200})\"", "<title>([^<]{2,120})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"masterUrl\"\\s*:\\s*\"(http[^\"]+)\"", "label": "原画", "kind": "mp4"},
+        {"pattern": "\"backupUrls\"\\s*:\\s*\\[\\s*\"(http[^\"]+)\"", "label": "备份", "kind": "mp4"},
+        {"pattern": "\"originVideoKey\"\\s*:\\s*\"([^\"]+)\"", "template": "https://sns-video-bd.xhscdn.com/$1", "label": "原始流", "kind": "mp4"}
+      ],
+      "note": "小红书视频有时需要登录态，失败请用内置浏览器嗅探。"
+    },
+    {
+      "id": "weibo",
+      "name": "微博",
+      "kind": "shortvideo",
+      "hosts": ["video.weibo.com", "m.weibo.cn", "weibo.com", "weibo.cn"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["\"title\"\\s*:\\s*\"([^\"]{2,200})\"", "<title>([^<]{2,120})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"mp4_hd_url\"\\s*:\\s*\"(http[^\"]+)\"", "label": "高清", "kind": "mp4"},
+        {"pattern": "\"mp4_720p_mp4\"\\s*:\\s*\"(http[^\"]+)\"", "label": "720P", "kind": "mp4"},
+        {"pattern": "\"stream_url\"\\s*:\\s*\"(http[^\"]+)\"", "label": "流地址", "kind": "mp4"}
+      ]
+    },
+    {
+      "id": "bilibili",
+      "name": "哔哩哔哩",
+      "kind": "shortvideo",
+      "hosts": ["b23.tv", "www.bilibili.com", "m.bilibili.com", "bilibili.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["<title>([^<]{2,160})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"baseUrl\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "视频流", "kind": "mp4"},
+        {"pattern": "\"backupUrl\"\\s*:\\s*\\[\\s*\"(https?:[^\"]+)\"", "label": "备用流", "kind": "mp4"}
+      ],
+      "note": "B 站高清流需要登录 Cookie 且带 referer，建议在设置里开启「随下载附带 Referer」，或在浏览器中嗅探。"
+    },
+    {
+      "id": "xigua",
+      "name": "西瓜视频",
+      "kind": "shortvideo",
+      "hosts": ["www.ixigua.com", "ixigua.com", "v.ixigua.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["<title>([^<]{2,160})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"backup_url_1\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "默认", "kind": "mp4"},
+        {"pattern": "\"main_url\"\\s*:\\s*\"(https?:[^\"]+)\"", "label": "主线路", "kind": "mp4"}
+      ]
+    },
+    {
+      "id": "pear",
+      "name": "梨视频",
+      "kind": "shortvideo",
+      "hosts": ["www.pearvideo.com", "pearvideo.com"],
+      "follow": true,
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+      },
+      "titlePatterns": ["<title>([^<]{2,160})</title>"],
+      "mediaPatterns": [
+        {"pattern": "\"srcUrl\"\\s*:\\s*\"([^\"]+)\"", "label": "默认", "kind": "mp4"}
+      ]
+    }
+  ]
+}
