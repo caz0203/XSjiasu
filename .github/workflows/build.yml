@@ -6,6 +6,10 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+# tag 构建要把 IPA 挂到 Release，默认只读 token 会报 Resource not accessible by integration
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
