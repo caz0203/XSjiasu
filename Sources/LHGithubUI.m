@@ -566,14 +566,8 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
 
 - (void)refreshEmptyState {
     UILabel *none = nil;
-    if ([self isDiscovering]) {
-        if (self.trending.count == 0) {
-            NSString *text = self.errorText.length ? self.errorText : @"正在读取本周热门…";
-            none = GHLabel(text, 12, UIFontWeightRegular, [LHTheme textFaint]);
-            none.numberOfLines = 0;
-            none.textAlignment = NSTextAlignmentCenter;
-        }
-    } else if (self.results.count == 0) {
+    // 发现页至少有快捷入口一行，铺背景字只会被卡片压住，这里不设
+    if (![self isDiscovering] && self.results.count == 0) {
         NSString *text = self.loading ? @"正在搜索…" : (self.errorText.length ? self.errorText : @"没有找到结果，换个关键词试试");
         none = GHLabel(text, 12, UIFontWeightRegular, [LHTheme textFaint]);
         none.numberOfLines = 0;
