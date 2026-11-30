@@ -540,7 +540,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [bar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [bar.heightAnchor constraintEqualToConstant:34],
 
-        [icon.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:20],
+        [icon.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],
         [icon.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [icon.widthAnchor constraintEqualToConstant:13],
         [icon.heightAnchor constraintEqualToConstant:13],
@@ -548,16 +548,16 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [self.sortLabel.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:6],
         [self.sortLabel.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
 
-        [self.sortCount.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-20],
+        [self.sortCount.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],
         [self.sortCount.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [self.sortCount.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.sortLabel.trailingAnchor constant:10],
 
-        [hair.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:20],
-        [hair.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-20],
+        [hair.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],
+        [hair.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],
         [hair.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
         [hair.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale]
     ]];
-    [LHUIStyle pinColumn:bar to:self.view inset:20];
+    [LHUIStyle pinColumn:bar to:self.view inset:12];
 
     [self updateSortBar];
 }
