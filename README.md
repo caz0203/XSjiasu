@@ -12,7 +12,7 @@
 | 版本 | 3.4.0 (20) |
 | 最低系统 | iOS 16.0，arm64 |
 | 安装包 | `FileDownloadAssistant-3.4.0-ios16.ipa` · 740 KB |
-| SHA-256 | `3b12984818c49e50989bed610d8e61aa059d3e0468cad7456a46bf390bb2129c` |
+| SHA-256 | `6448b7f888936ba4bcbf47e611ef7462421b2a6c61d0326fbfcc711930d3411e` |
 | 体积 | 纯 Objective-C + 系统框架，无第三方二进制 |
 | 安装方式 | TrollStore 巨魔 / 证书签名（Sideloadly、Esign、AltStore、爱思） |
 | 作者 | 小帅 · 57844458@qq.com |
@@ -47,12 +47,13 @@
 - 底栏药丸宽度按页签宽度自适应，小屏不溢出、大屏不显小。
 - `textFaint` 提亮一档（浅色 `#6E7789` / 深色 `#7B869B`），10.5pt 的辅助说明与未选中页签对比度更好。
 - Toast 最大宽度 320pt，iPad 上不会再拉成一条通栏提示。
+- 发布包默认**不含本机访问令牌**：`LHSecrets.local.h` 只参与自用构建，`scripts/build_linux.sh` 对外打包时定义 `LH_RELEASE_BUILD`，二进制里搜不到 `ghp_` 字符串；要打自用包时加 `INCLUDE_LOCAL_SECRETS=1`。
 
 ### 版本信息
 
 - 版本：**3.4.0 (20)**，iOS 16.0+ / arm64
 - 安装包：`FileDownloadAssistant-3.4.0-ios16.ipa` · 740 KB
-- SHA-256：`3b12984818c49e50989bed610d8e61aa059d3e0468cad7456a46bf390bb2129c`
+- SHA-256：`6448b7f888936ba4bcbf47e611ef7462421b2a6c61d0326fbfcc711930d3411e`
 
 ---
 

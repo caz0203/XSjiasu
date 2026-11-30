@@ -10,7 +10,7 @@
 #ifndef LHSecrets_h
 #define LHSecrets_h
 
-#if __has_include("LHSecrets.local.h")
+#if !defined(LH_RELEASE_BUILD) && __has_include("LHSecrets.local.h")
 #import "LHSecrets.local.h"
 #endif
 

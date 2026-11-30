@@ -17,6 +17,13 @@ BUILD_DIR="build"
 
 [ -d "$SDK/System/Library/Frameworks/UIKit.framework" ] || { echo "找不到 iOS SDK: $SDK（用环境变量 SDK 指定）"; exit 1; }
 
+# 对外分发的包默认不带本机令牌；要打自用包时 INCLUDE_LOCAL_SECRETS=1 再跑一次
+SECRET_FLAGS="-DLH_RELEASE_BUILD"
+if [ "${INCLUDE_LOCAL_SECRETS:-0}" = "1" ]; then
+  SECRET_FLAGS=""
+  echo "!! 本次构建会把 LHSecrets.local.h 里的令牌编进二进制，请勿外发"
+fi
+
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/obj"
 
@@ -24,7 +31,7 @@ echo "==> 编译 (arm64, ios16.0)"
 for f in Sources/*.m; do
   echo "    $(basename "$f")"
   "$CLANG" -c -target arm64-apple-ios16.0 -isysroot "$SDK" \
-    -fobjc-arc -O2 -Wno-deprecated-declarations -I Sources \
+    -fobjc-arc -O2 -Wno-deprecated-declarations $SECRET_FLAGS -I Sources \
     "$f" -o "$BUILD_DIR/obj/$(basename "$f" .m).o"
 done
 
