@@ -9,7 +9,7 @@
 #import "LHPanKit.h"
 #import "LHPanCenter.h"
 #import "LHGithubUI.h"
-#import "LHMarkdown.h"
+#import "LHReadme.h"
 
 #pragma mark - 小工具
 
@@ -1020,26 +1020,54 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     UILabel *readTitle = LHDiscoverLabel(@"README", 14, UIFontWeightBold, [LHTheme text]);
     [self.stack addArrangedSubview:readTitle];
 
-    UITextView *tv = [[UITextView alloc] init];
-    tv.editable = NO;
-    tv.selectable = YES;
-    tv.scrollEnabled = NO;               // 交给栈视图按内容撑高
-    tv.backgroundColor = [LHTheme glassSurface];
-    tv.layer.cornerRadius = 14;
-    tv.layer.cornerCurve = kCACornerCurveContinuous;
-    tv.layer.borderWidth = 0.5;
-    tv.layer.borderColor = [[LHTheme line] CGColor];
-    tv.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
-    tv.linkTextAttributes = @{NSForegroundColorAttributeName: [LHTheme accent],
-                              NSUnderlineStyleAttributeName: @(NSUnderlineStyleNone)};
     if (self.readme.length) {
-        tv.attributedText = [LHMarkdown render:self.readme];
+        LHReadmeView *readmeView = [[LHReadmeView alloc] initWithFrame:CGRectZero];
+        readmeView.translatesAutoresizingMaskIntoConstraints = NO;
+        readmeView.backgroundColor = [LHTheme glassSurface];
+        readmeView.layer.cornerRadius = 14;
+        readmeView.layer.cornerCurve = kCACornerCurveContinuous;
+        readmeView.layer.borderWidth = 0.5;
+        readmeView.layer.borderColor = [[LHTheme line] CGColor];
+        readmeView.clipsToBounds = YES;
+        NSLayoutConstraint *readmeHeight = [readmeView.heightAnchor constraintEqualToConstant:180];
+        readmeHeight.active = YES;
+        __weak NSLayoutConstraint *weakHeight = readmeHeight;
+
+        __weak typeof(self) weakSelf = self;
+        readmeView.onHeightChange = ^(CGFloat height) {
+            __strong typeof(weakSelf) self = weakSelf;
+            NSLayoutConstraint *c = weakHeight;
+            if (!self || !c) return;
+            CGFloat target = MAX(80, height);
+            if (fabs(c.constant - target) < 1) return;
+            c.constant = target;
+            [self.view layoutIfNeeded];
+        };
+        readmeView.onOpenLink = ^(NSURL *url) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || !url) return;
+            if ([url.scheme.lowercaseString isEqualToString:@"mailto"]) {
+                [LHTools openURL:url.absoluteString];
+                return;
+            }
+            LHBrowserViewController *b = [[LHBrowserViewController alloc] initWithURL:url.absoluteString
+                                                                             headers:@{}];
+            b.hidesBottomBarWhenPushed = YES;
+            [self.navigationController pushViewController:b animated:YES];
+        };
+        [readmeView loadMarkdown:self.readme fullName:self.repo.fullName ref:self.repo.defaultBranch];
+        [self.stack addArrangedSubview:readmeView];
     } else {
-        tv.font = [LHTheme f:12 w:UIFontWeightRegular];
-        tv.textColor = [LHTheme textFaint];
-        tv.text = self.loaded ? @"这个项目没有 README" : @"正在读取 README…";
+        UILabel *none = LHDiscoverLabel(self.loaded ? @"这个项目没有 README" : @"正在读取 README…",
+                                        11.5, UIFontWeightRegular, [LHTheme textFaint]);
+        none.backgroundColor = [LHTheme glassSurface];
+        none.layer.cornerRadius = 14;
+        none.layer.cornerCurve = kCACornerCurveContinuous;
+        none.clipsToBounds = YES;
+        none.textAlignment = NSTextAlignmentCenter;
+        [none.heightAnchor constraintEqualToConstant:56].active = YES;
+        [self.stack addArrangedSubview:none];
     }
-    [self.stack addArrangedSubview:tv];
 
     UILabel *foot = LHDiscoverLabel(@"内容来自 GitHub 公开接口 · 下载走本机多线程引擎", 10, UIFontWeightRegular, [LHTheme textFaint]);
     foot.textAlignment = NSTextAlignmentCenter;

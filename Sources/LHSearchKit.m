@@ -608,7 +608,13 @@ static NSString *LHYunsoCookie(void) {
                                                                      options:NSDataBase64DecodingIgnoreUnknownCharacters];
                 if (decoded.length) {
                     NSString *text = [[NSString alloc] initWithData:decoded encoding:NSUTF8StringEncoding];
-                    if (text.length > 20000) text = [[text substringToIndex:20000] stringByAppendingString:@"\n\n…（内容较长，完整版请在浏览器打开）"];
+                    if (text.length > 120000) {
+                        NSRange cut = [text rangeOfString:@"\n" options:NSBackwardsSearch
+                                                    range:NSMakeRange(0, 120000)];
+                        NSUInteger end = cut.location != NSNotFound ? cut.location : 120000;
+                        text = [[text substringToIndex:end]
+                                stringByAppendingString:@"\n\n---\n\n*（README 较长，这里只显示前一部分，完整内容请在右上角用浏览器打开）*"];
+                    }
                     [lock lock]; readme = text; [lock unlock];
                 }
             }

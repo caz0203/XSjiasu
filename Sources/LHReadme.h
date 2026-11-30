@@ -1,0 +1,36 @@
+//
+//  LHReadme.h
+//  GitHub README 渲染：Markdown / 内嵌 HTML → GitHub 风格网页（WKWebView）
+//
+//  网页端 README 大量使用 <div align="center">、<img> 徽章、表格、<details>，
+//  纯文本富文本渲染无法还原，这里直接生成 HTML 交给 WebKit，排版按 GitHub
+//  markdown-body 的规则重写，深色/浅色各一套。
+//
+
+#import <UIKit/UIKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface LHReadmeView : UIView
+
+/// 内容高度变化时回调，外部据此更新高度约束
+@property (nonatomic, copy, nullable) void (^onHeightChange)(CGFloat height);
+
+/// 点击链接的回调；不设置时用系统浏览器打开
+@property (nonatomic, copy, nullable) void (^onOpenLink)(NSURL *url);
+
+/// 渲染 markdown。fullName 形如 owner/repo，ref 是分支名，用来把相对图片和链接补成绝对地址
+- (void)loadMarkdown:(NSString *)markdown fullName:(NSString *)fullName ref:(nullable NSString *)ref;
+
+/// 直接加载一段已经带样式的 HTML
+- (void)loadHTML:(NSString *)html;
+
+/// 供预览/测试：把 Markdown 转成完整 HTML
++ (NSString *)htmlFromMarkdown:(NSString *)markdown
+                      fullName:(nullable NSString *)fullName
+                           ref:(nullable NSString *)ref
+                        isDark:(BOOL)isDark;
+
+@end
+
+NS_ASSUME_NONNULL_END
