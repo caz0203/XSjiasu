@@ -9,6 +9,7 @@
 #import "LHPanCenter.h"
 #import "LHSearchKit.h"
 #import "LHUIDiscover.h"
+#import "LHGithubUI.h"
 
 NSString *const LHPanBookmarksDidChangeNotification = @"LHPanBookmarksDidChangeNotification";
 
@@ -1188,12 +1189,13 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
                                                                   message:message
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
+    // 浏览不需要登录：公开仓库、文件、Release 匿名也能看，登录后才解锁代码搜索 / Star / 建仓
+    [sheet addAction:[UIAlertAction actionWithTitle:@"浏览 GitHub 社区" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        LHGithubHomeController *vc = [LHGithubHomeController new];
+        vc.hidesBottomBarWhenPushed = YES;
+        [weakSelf.navigationController pushViewController:vc animated:YES];
+    }]];
     if (logged) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"搜索开源项目" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            LHSearchViewController *vc = [[LHSearchViewController alloc] initWithGithubMode:YES];
-            vc.hidesBottomBarWhenPushed = YES;
-            [weakSelf.navigationController pushViewController:vc animated:YES];
-        }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"更新账号信息" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [LHTools toast:@"正在读取 GitHub 账号…"];
             [LHSearchKit fetchGithubUserWithToken:nil completion:^(NSString *login, NSString *name, NSString *avatar, NSString *error) {

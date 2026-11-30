@@ -608,7 +608,7 @@ static NSString *LHYunsoCookie(void) {
                                                                      options:NSDataBase64DecodingIgnoreUnknownCharacters];
                 if (decoded.length) {
                     NSString *text = [[NSString alloc] initWithData:decoded encoding:NSUTF8StringEncoding];
-                    if (text.length > 5000) text = [[text substringToIndex:5000] stringByAppendingString:@"\n\n…（内容较长，完整版请在浏览器打开）"];
+                    if (text.length > 20000) text = [[text substringToIndex:20000] stringByAppendingString:@"\n\n…（内容较长，完整版请在浏览器打开）"];
                     [lock lock]; readme = text; [lock unlock];
                 }
             }

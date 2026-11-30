@@ -8,6 +8,8 @@
 #import "LHUI.h"
 #import "LHPanKit.h"
 #import "LHPanCenter.h"
+#import "LHGithubUI.h"
+#import "LHMarkdown.h"
 
 #pragma mark - 小工具
 
@@ -797,6 +799,8 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 @property (nonatomic, strong) NSArray<LHGithubRelease *> *releases;
 @property (nonatomic, copy) NSString *readme;
 @property (nonatomic, assign) BOOL loaded;
+@property (nonatomic, strong) UIButton *starButton;
+@property (nonatomic, assign) BOOL starred;
 @end
 
 @implementation LHGithubRepoController
@@ -813,6 +817,12 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     [super viewDidLoad];
     self.view.backgroundColor = [LHTheme bg];
     self.title = self.repo.name.length ? self.repo.name : @"仓库";
+
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithImage:[LHTheme symbol:@"safari" size:17 color:[LHTheme text]]
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(openInBrowser)];
 
     self.scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     self.scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -847,6 +857,57 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
         [self rebuild];
         if (error.length && !repo) [LHTools toast:error];
     }];
+
+    // Star 状态与详情并行查，失败就保持未选中，不打扰
+    [LHSearchKit ghIsStarred:self.repo.fullName completion:^(BOOL starred, NSString *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || error.length) return;
+        self.starred = starred;
+        [self updateStarButton];
+    }];
+}
+
+- (void)updateStarButton {
+    if (!self.starButton) return;
+    NSString *title = self.starred ? @"已 Star" : @"Star";
+    NSString *symbol = self.starred ? @"star.fill" : @"star";
+    UIColor *fg = self.starred ? [LHTheme warn] : [LHTheme text];
+    [self.starButton setTitle:title forState:UIControlStateNormal];
+    [self.starButton setImage:[LHTheme symbol:symbol size:15 color:fg] forState:UIControlStateNormal];
+    self.starButton.tintColor = fg;
+    [self.starButton setTitleColor:fg forState:UIControlStateNormal];
+}
+
+- (void)toggleStar {
+    if (![LHSearchKit hasGithubToken]) {
+        [LHTools toast:@"Star 需要先登录 GitHub"];
+        return;
+    }
+    BOOL target = !self.starred;
+    self.starButton.enabled = NO;
+    __weak typeof(self) weakSelf = self;
+    [LHSearchKit ghSetStarred:target fullName:self.repo.fullName completion:^(NSString *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.starButton.enabled = YES;
+        if (error.length) {
+            [LHTools toast:error];
+            return;
+        }
+        self.starred = target;
+        [self updateStarButton];
+        [LHTools haptic];
+        [LHTools toast:target ? @"已加入 Star" : @"已取消 Star"];
+    }];
+}
+
+- (void)openFiles {
+    if (self.repo.fullName.length == 0) return;
+    LHGithubFileController *vc = [[LHGithubFileController alloc] initWithFullName:self.repo.fullName
+                                                                            path:@""
+                                                                             ref:self.repo.defaultBranch];
+    vc.hidesBottomBarWhenPushed = YES;
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 - (UIView *)cardWithColor:(UIColor *)color {
@@ -923,9 +984,12 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     actions.spacing = 10;
     actions.distribution = UIStackViewDistributionFillEqually;
     [actions.heightAnchor constraintEqualToConstant:44].active = YES;
-    [actions addArrangedSubview:[self actionButton:@"下载源码 ZIP" icon:@"arrow.down.circle.fill" primary:YES action:@selector(downloadArchive)]];
-    [actions addArrangedSubview:[self actionButton:@"浏览器打开" icon:@"safari" primary:NO action:@selector(openInBrowser)]];
+    [actions addArrangedSubview:[self actionButton:@"源码 ZIP" icon:@"arrow.down.circle.fill" primary:YES action:@selector(downloadArchive)]];
+    [actions addArrangedSubview:[self actionButton:@"浏览文件" icon:@"folder" primary:NO action:@selector(openFiles)]];
+    self.starButton = [self actionButton:@"Star" icon:@"star" primary:NO action:@selector(toggleStar)];
+    [actions addArrangedSubview:self.starButton];
     [self.stack addArrangedSubview:actions];
+    [self updateStarButton];
 
     // Releases
     UILabel *relTitle = LHDiscoverLabel(@"Releases", 14, UIFontWeightBold, [LHTheme text]);
@@ -954,16 +1018,22 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     UITextView *tv = [[UITextView alloc] init];
     tv.editable = NO;
     tv.selectable = YES;
+    tv.scrollEnabled = NO;               // 交给栈视图按内容撑高
     tv.backgroundColor = [LHTheme glassSurface];
     tv.layer.cornerRadius = 14;
     tv.layer.cornerCurve = kCACornerCurveContinuous;
     tv.layer.borderWidth = 0.5;
     tv.layer.borderColor = [[LHTheme line] CGColor];
     tv.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
-    tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    tv.textColor = [LHTheme textDim];
-    tv.text = self.readme.length ? self.readme : (self.loaded ? @"这个项目没有 README" : @"正在读取 README…");
-    [tv.heightAnchor constraintEqualToConstant:300].active = YES;
+    tv.linkTextAttributes = @{NSForegroundColorAttributeName: [LHTheme accent],
+                              NSUnderlineStyleAttributeName: @(NSUnderlineStyleNone)};
+    if (self.readme.length) {
+        tv.attributedText = [LHMarkdown render:self.readme];
+    } else {
+        tv.font = [LHTheme f:12 w:UIFontWeightRegular];
+        tv.textColor = [LHTheme textFaint];
+        tv.text = self.loaded ? @"这个项目没有 README" : @"正在读取 README…";
+    }
     [self.stack addArrangedSubview:tv];
 
     UILabel *foot = LHDiscoverLabel(@"内容来自 GitHub 公开接口 · 下载走本机多线程引擎", 10, UIFontWeightRegular, [LHTheme textFaint]);

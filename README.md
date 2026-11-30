@@ -9,17 +9,55 @@
 | 项 | 值 |
 | --- | --- |
 | 包名 | `com.shilian.linkharvest` |
-| 版本 | 3.2.0 (18) |
+| 版本 | 3.3.0 (19) |
 | 最低系统 | iOS 16.0，arm64 |
-| 安装包 | `FileDownloadAssistant-3.2.0-ios16.ipa` · 674 KB |
-| SHA-256 | `86ed29a426932c3adef1ca141f6915c79aca5625666a7fb1fcdfdd19ae8b50a7` |
+| 安装包 | `FileDownloadAssistant-3.3.0-ios16.ipa` · 738 KB |
+| SHA-256 | `94a262e05e454df06f1f11cfcd952abc6bc10f87cec0ddc99cc905897e6dbd3e` |
 | 体积 | 纯 Objective-C + 系统框架，无第三方二进制 |
 | 安装方式 | TrollStore 巨魔 / 证书签名（Sideloadly、Esign、AltStore、爱思） |
 | 作者 | 小帅 · 57844458@qq.com |
 
 ---
 
-## 一、3.2.0：整体界面统一
+## 一、3.3.0：GitHub 社区
+
+这一版只动 GitHub 板块，把它从「搜仓库 + 下 ZIP」补成能正常逛社区：搜索、看文件、Star、建仓。
+
+### 1. 搜索：三类目标，能翻页
+
+- **仓库 / 用户 / 代码**三种类型切换，代码搜索按 GitHub 规定要求登录。
+- 排序保留**最佳匹配 / 最多星标 / 最近更新**；换类型自动回到最佳匹配。
+- 结果滚到底自动加载下一页。分页严格按响应头 `Link: rel="next"` 判断是否还有，不自己拼页码，和网页行为一致。
+- 空关键词时首屏不是空白，而是**本周热门**（近七天有推送、星标过千，按星标排序，等价于网页 Trending 的近似口径）加三个入口：新建仓库 / 我的仓库 / 我的 Star。
+
+### 2. 仓库详情：README 会排版了
+
+- README 从等宽纯文本改成 **Markdown 渲染**：标题、粗斜体、行内代码、代码围栏、列表、引用、链接、分割线都有对应样式，链接可直接点。
+- 截断上限从 5,000 字放到 20,000 字，长 README 不用再去浏览器看。
+- 操作行三颗按钮：**源码 ZIP / 浏览文件 / Star**；「浏览器打开」挪到右上角，不再占按钮位。
+- Star 走 `PUT / DELETE /user/starred`，进页面先查一次状态，点一下即切换，带触感反馈。
+
+### 3. 文件浏览：像在网页里点目录
+
+- 走 contents API **逐层进入**，目录在前、文件在后，各自按名称排序。
+- 按扩展名给图标：文件夹、图片、压缩包、音视频、代码、配置、文档。
+- **文本文件直接预览**（Markdown、代码、配置、日志都算），等宽排版、可选中复制，右上角可存到下载目录；超过 400 KB 或二进制文件走下载。
+- 任意文件**左滑下载**，行尾显示体积；目录行点进去继续浏览。
+- 右上角**切分支**，切完重新列目录——源码 ZIP 和单文件下载都跟着当前分支走。
+
+### 4. 建仓与个人仓库
+
+- **新建仓库**：仓库名、简介、私有开关、自动生成 README，建好直接进详情页。
+- **我的仓库 / 我 Star 的**：分页加载 + 下拉刷新。
+- **用户与组织主页**：头像、简介、关注者、仓库数，下面是他的公开仓库列表。
+- 未登录也能浏览公开仓库、文件和 Release；只有代码搜索、Star、建仓需要令牌。
+
+### 5. 额度与实现说明
+
+- 匿名 60 次/小时，登录 5,000 次/小时；右上角账号菜单会显示当前身份，方便判断是不是该登录了。
+- 接口组合参考了三个开源 iOS 客户端：`ZLGithubClient`（搜索 / 个人仓库 / star 的调用方式）、`SwiftyGitClient`（分页只认 Link 头）、`SwiftHub`（语言筛选与文件查看器的取舍）。
+
+## 二、3.2.0：整体界面统一
 
 这一版不加新功能，把四个主页面收进同一套版式，重点重做了「网盘与账号」和底部导航。
 
@@ -56,11 +94,11 @@
 
 - 版本：**3.2.0 (18)**，iOS 16.0+ / arm64
 - 安装包：`FileDownloadAssistant-3.2.0-ios16.ipa` · 674 KB
-- SHA-256：`86ed29a426932c3adef1ca141f6915c79aca5625666a7fb1fcdfdd19ae8b50a7`
+- SHA-256：`94a262e05e454df06f1f11cfcd952abc6bc10f87cec0ddc99cc905897e6dbd3e`
 
 ---
 
-## 二、3.1.0 更新了什么
+## 三、3.1.0 更新了什么
 
 这一版参考开源项目 [文析助手 · AsterLink](https://github.com/z7786/wenxi) 的信息架构与交互（只参考布局与交互，界面用 Objective-C/UIKit 重写，没有复制它的 Dart 代码），把整个 App 的外壳重做了一遍。
 
@@ -110,7 +148,7 @@
 
 ---
 
-## 三、3.0.0 更新了什么
+## 四、3.0.0 更新了什么
 
 这一版补上了两个入口，并把「文件存到哪」交回给你。
 
@@ -158,7 +196,7 @@
 
 ---
 
-## 四、2.9.3 更新了什么
+## 五、2.9.3 更新了什么
 
 **先确认一件事：你截图里的「迅雷转存失败：请求参数错误」这句话，只存在于 2.9.0 的包里。** 2.9.1 起这句文案已经换成「服务端返回：…」。也就是说，手机上跑的还是 2.9.0，2.9.1 / 2.9.2 的修复没有真正生效过。装完这版请在「设置 → 关于」确认显示 **2.9.3 (14)**。
 
@@ -204,7 +242,7 @@
 | 阿里 / 123 | 取链 | 无回归 |
 | 115 / 微云 / 华为 / 小米 / PikPak / 蓝奏 / 微盘 / Google Drive | 登录后浏览器兜底 | 无回归 |
 
-## 五、2.9.1 更新了什么
+## 六、2.9.1 更新了什么
 
 > 这一版的部分结论已被 2.9.3 修正：`parent_id` 不再用空串，完成确认也改成在专用目录里找；保留此节仅作排查记录。
 
@@ -248,7 +286,7 @@
 
 参考实现：[gopeed-extension-xunlei](https://github.com/cybdarlnig-png/gopeed-extension-xunlei)、[fn-seekbox `xunlei.go`](https://github.com/kidoneself/fn-seekbox/blob/main/backend/pansou/cloud/xunlei.go)（`phase` + `partial_failed` 判定）、迅雷网页 `utils-initial...js` 的 `checkRestoreStatus`（读任务对象 `phase`）。
 
-## 六、2.9.0 更新了什么
+## 七、2.9.0 更新了什么
 
 **登录过的网盘，点下载就直接下；迅雷不再拿「去登录」挡人。**
 
@@ -285,7 +323,7 @@
 
 参考实现：[gopeed-extension-xunlei](https://github.com/cybdarlnig-png/gopeed-extension-xunlei)（明确要求 OAuth `Authorization`，仅 Cookie 不足以转存）、OpenList `drivers/thunder`（Bearer + captcha 刷新流程）。
 
-## 七、2.8 更新了什么
+## 八、2.8 更新了什么
 
 **网盘目录能排序了；同时把 8 个可解析平台的翻页逐个查了一遍，修掉一批会漏文件的 bug。**
 
@@ -323,7 +361,7 @@
 
 偏好存在 NSUserDefaults，所有网盘共用，下次进入还是上次的选择。时间字段各平台叫法不同（`updated_at` / `UpdateAt` / `lastOpTime` / `udTime` / `modified_time` …），统一折算成时间戳再比较，取不到的排到最后。
 
-## 八、2.7 更新了什么
+## 九、2.7 更新了什么
 
 **迅雷能进文件夹挑文件了，下载和文件合成一页，网盘彻底收进设置。**
 
@@ -359,7 +397,7 @@
 
 「网盘」不再占底部页签。设置第二组「网盘与账号」显示 `n/16 已登录 · n 项收藏`，点进去 push 账号面板 + 收藏 / 订阅，返回按钮回设置。收藏 / 订阅的通知、目录直达逻辑不变。
 
-## 九、2.6 更新了什么
+## 十、2.6 更新了什么
 
 **2.5 建了板块，2.6 把平台铺开：网盘账号从 7 个到 16 个。**
 
@@ -388,7 +426,7 @@
 
 **顺带修的**：`vdisk.weibo.com` 以前会被当成微博短视频，现在先判微盘；新平台的分享域名都进了网盘识别表，粘链接会走「浏览器嗅探」而不是普通网页。
 
-## 十、2.4 的七个网盘
+## 十一、2.4 的七个网盘
 
 **网盘账号从 4 个扩到 7 个，登录页也换成了和 App 一致的样子。**
 
@@ -421,7 +459,7 @@
 
 登录逻辑保持不变：`WKWebView` 共享 `defaultDataStore`，页面加载 + 2 秒轮询抓 Cookie 与 localStorage，命中关键字段自动保存并返回；重新登录仍会先清网页会话。
 
-## 十一、2.3 的网页登录
+## 十二、2.3 的网页登录
 
 **网盘账号不用再粘 Cookie 了。** 点一下平台名，App 内直接打开官方登录页：扫码、手机号验证码、账号密码，和你在浏览器里登录自己的网盘完全一样；登录完成自动收下凭据并回到设置页，昵称直接显示在那一行。
 
@@ -451,7 +489,7 @@
 
 另外，解析结果页和目录页遇到「需要登录」时会直接给一个「去登录」按钮，不用自己绕回设置。
 
-## 十二、2.2 的网盘目录
+## 十三、2.2 的网盘目录
 
 **网盘分享现在能当文件夹用了。** 粘贴一个网盘分享链接，解析出来的是目录：可以一层层点进子文件夹，看到每个文件的大小与时间，只挑想要的那个下载；也能多选几个一次入队，不必把整个分享打包搬下来。
 
@@ -474,7 +512,7 @@
 - 单文件分享（阿里常见）直接出直链，不用进目录。
 - 设置页新增「网盘账号」：2.2 时是手填 Cookie，2.3 已换成官方网页登录。
 
-## 十三、2.1 的提速
+## 十四、2.1 的提速
 
 这一版对着 [misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager)（Rust 写的干净重实现下载器，走 IDM 那套动态分段）和 aria2 的调度思路，把「解析 → 起跑 → 稳态 → 收尾」四段分别提速：
 
@@ -516,7 +554,7 @@
 
 **品牌**：更名「文件下载助手」，新图标为白底 + 蓝色渐变文件夹 + 折角纸页 + 前面板立体包边，已输出 1024 及全套尺寸（20/29/40/60/76 @2x@3x）与启动图。
 
-## 十四、能力清单
+## 十五、能力清单
 
 | 模块 | 已实现 |
 | --- | --- |
@@ -526,7 +564,7 @@
 | 媒体预览 | AVPlayer 直连播放 mp4 / m3u8，可携带 Referer 与 UA；本地文件用 QuickLook |
 | HLS 录制 | 解析 master playlist 选最高码率、并发下载全部分片、AES-128 解密、合并为 `.ts` |
 | 网页嗅探 | 内置 WKWebView，注入 hook 拦截 XHR / fetch / `<video>` / 资源时序，抓真实媒体地址 |
-| GitHub | 仓库信息、源码 ZIP、Release 资产列表、blob 链接自动转 raw |
+| GitHub | 仓库 / 用户 / 代码搜索（分页）、文件树浏览与单文件下载、README 渲染、Star、建仓、Release 资产、blob 链接自动转 raw |
 | 网盘目录 | 8 个平台原生解析（阿里 / 百度 / 夸克 / UC / 123 / 天翼 / 移动 / 迅雷），完整分页、可按名称 / 大小 / 时间 / 类型排序，另有 8 个登录型平台走内置浏览器；共 16 个平台 |
 | 网盘账号 | 16 个平台内嵌官方登录页（扫码 / 短信 / 密码），登录页与 App 同一套液态玻璃；自动收凭据存 Keychain，可退出与换账号 |
 | 磁力 | 解析 Infohash / dn，可推送 aria2 JSON-RPC，或交给 iTorrent / 迅雷 |
@@ -535,7 +573,7 @@
 | 外观 | 深色 / 浅色 / 跟随系统三档；语义化动态色 + 液态玻璃，卡片、描边、文字、图标整体切换 |
 | 交互 | 大标题导航、毛玻璃 Tab、按压缩放反馈、滑动操作、长按菜单、空状态、毛玻璃 Toast |
 
-## 十五、安装
+## 十六、安装
 
 ### 方式 A：TrollStore（推荐，永久有效）
 
@@ -554,7 +592,7 @@
 
 > 从 1.x 升级可直接覆盖安装：包名未变，下载记录与设置保留。
 
-## 十六、使用
+## 十七、使用
 
 1. 打开 App → 首页输入框粘贴链接（点「粘贴」从剪贴板取）。
 2. 输入框下方实时显示「识别为 短视频 · 抖音」这样的类型提示。
@@ -570,7 +608,7 @@
 
 速度上限取决于服务器与线路：单流被限速的服务器，分片并发通常能提升 2–8 倍；本身不限速的直链，多分片主要作用是消除尾部慢连接，让曲线更平。
 
-## 十七、支持范围与已知限制（重要）
+## 十八、支持范围与已知限制（重要）
 
 | 类型 | 状态 | 说明 |
 | --- | --- | --- |
@@ -598,7 +636,7 @@
 - **需要登录的内容**：本 App 没有账号体系，需登录态的站点请用内置浏览器自行登录后嗅探（Cookie 存在 WebKit 内）。
 - **限流**：部分 CDN 对单 IP 并发连接敏感，若出现 429 / 503，把线程降到 8–16 或关掉智能加速。
 
-## 十八、解析规则（可自行维护）
+## 十九、解析规则（可自行维护）
 
 规则文件：`Resources/rules.json`，首次启动复制到 `Documents/rules.json`，之后优先读用户目录；设置页可填「规则订阅地址」一键更新。
 
@@ -631,7 +669,7 @@
 - `template`：用 `$1 $2 …` 引用捕获组拼 URL。
 - `note`：显示在结果页的提示。
 
-## 十九、自己构建
+## 二十、自己构建
 
 ### Linux 交叉编译（本包就是这么来的，无需 macOS）
 
@@ -668,7 +706,7 @@ open ShiLian.xcodeproj   # 选自己的 Team 直接 Run 真机
 
 推送到 `main` 或打 `v*` tag，`.github/workflows/build.yml` 会在 macOS runner 上构建未签名 IPA 并上传（tag 时自动挂到 Release）。
 
-## 二十、目录结构
+## 二十一、目录结构
 
 ```
 ShiLian/
@@ -685,7 +723,10 @@ ShiLian/
 │   ├── LHPanLogin.h/.m        # 网盘账号网页登录（16 平台 + GitHub Token + WKWebView + Keychain 凭据）
 │   ├── LHPanCenter.h/.m       # 网盘板块：账号网格 + GitHub 账号 + 收藏 / 订阅
 │   ├── LHSearchKit.h/.m       # 聚合搜索：yunso / quarkres 网盘索引 + GitHub REST API
-│   ├── LHUIDiscover.m         # 搜索页 + GitHub 项目详情 / README / Release
+│   ├── LHGithubPro.h/.m       # GitHub 增强接口：分页搜索 / 文件树 / 分支 / Star / 建仓 / 用户
+│   ├── LHGithubUI.h/.m        # GitHub 社区界面：首页 / 文件浏览 / 用户页 / 新建仓库
+│   ├── LHMarkdown.h/.m        # 轻量 Markdown 渲染（标题 / 代码块 / 列表 / 链接）
+│   ├── LHUIDiscover.m         # 搜索页 + GitHub 项目详情（README 渲染 / 文件入口 / Star / Release）
 │   ├── LHDownloadPath.h/.m    # 下载目录：系统文件夹书签 + 应用内子目录
 │   ├── LHGlassTabBar.h/.m     # 悬浮胶囊页签（选中胶囊 / 详情页自动收起）
 │   ├── LHServices.h/.m        # GitHub / 阿里云盘 / aria2 / 统一解析入口
@@ -707,7 +748,7 @@ ShiLian/
 └── .github/workflows/build.yml
 ```
 
-## 二十一、参考的开源项目
+## 二十二、参考的开源项目
 
 思路与实现参考了这些项目（未直接链接其二进制，App 内不含任何第三方代码）：
 
@@ -726,6 +767,9 @@ ShiLian/
 - [Motrix](https://github.com/agalwood/Motrix) — 多连接调度与限速交互
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) — extractor / 规则化解析的模型
 - [cobalt](https://github.com/imputnet/cobalt) — 统一的媒体解析服务抽象
+- [ZLGithubClient](https://github.com/ExistOrLive/GithubClient) — 3.3 的 GitHub 社区参照：仓库 / 用户 / 代码搜索、我的仓库与 Star 列表、star / unstar 的接口组合
+- [SwiftyGitClient](https://github.com/buptwsg/SwiftyGitClient) — 分页只读响应头 `Link` 的 `rel="next"`，不自己拼 `page`；User-Agent 必填
+- [SwiftHub](https://github.com/khoren93/SwiftHub) — 按语言筛选与文件查看器的取舍，README 富文本渲染的交互参照
 - [z7786/wenxi](https://github.com/z7786/wenxi) — 文析助手（AsterLink）：3.1 的悬浮胶囊导航、解析首页卡片结构、传输筛选与「我的」分组参考其布局与交互，未复制代码
 - [fish2018/pansou](https://github.com/fish2018/pansou) — 网盘搜索插件 `plugin/yunso`、`plugin/quarkres` 的请求参数与 HTML / JSON 解析规则，3.0 的聚合搜索依此整理
 - [iTorrent](https://github.com/XITRIX/iTorrent) — iOS 端 BT 客户端，磁力交接目标
@@ -736,7 +780,7 @@ ShiLian/
 - [ldid](https://github.com/ProcursusTeam/ldid) — 伪签名
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) — 工程生成
 
-## 二十二、免责声明
+## 二十三、免责声明
 
 本 App 仅提供通用链接解析与下载能力，**不内置、不提供任何受版权保护的内容源**，不绕过付费墙或 DRM。
 
