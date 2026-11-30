@@ -359,8 +359,9 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [self.table.topAnchor constraintEqualToAnchor:self.sortBar.bottomAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
-    // 目录列表与排序条收在同一条居中列里，iPad 上不会横跨整屏
-    [LHUIStyle pinColumn:self.table to:self.view inset:12];
+    // 目录列表与排序条收在同一条居中列里，iPad 上不会横跨整屏。
+    // 单元格自带 12 的内边距，表格本身按整屏铺，卡片左右才落在 12 上。
+    [LHUIStyle pinColumn:self.table to:self.view inset:0 maxWidth:[LHUIStyle contentMaxWidth] + 24];
 
     [self buildStateBox];
     [self buildBottomBar];
@@ -473,16 +474,16 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [bar.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-10],
         [bar.heightAnchor constraintEqualToConstant:60],
 
-        [self.bottomInfo.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:18],
+        [self.bottomInfo.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],
         [self.bottomInfo.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [self.bottomInfo.trailingAnchor constraintLessThanOrEqualToAnchor:self.downloadButton.leadingAnchor constant:-10],
 
-        [self.downloadButton.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-8],
+        [self.downloadButton.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],
         [self.downloadButton.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         [self.downloadButton.heightAnchor constraintEqualToConstant:42],
         [self.downloadButton.widthAnchor constraintEqualToConstant:132]
     ]];
-    [LHUIStyle pinColumn:bar to:self.view inset:16 maxWidth:[LHUIStyle contentMaxWidth]];
+    [LHUIStyle pinColumn:bar to:self.view inset:12 maxWidth:[LHUIStyle contentMaxWidth] + 24];
 }
 
 #pragma mark - 排序
@@ -557,7 +558,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [hair.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
         [hair.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale]
     ]];
-    [LHUIStyle pinColumn:bar to:self.view inset:12];
+    [LHUIStyle pinColumn:bar to:self.view inset:12 maxWidth:[LHUIStyle contentMaxWidth] + 24];
 
     [self updateSortBar];
 }

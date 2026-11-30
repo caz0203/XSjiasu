@@ -1035,7 +1035,8 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     self.table.contentInset = UIEdgeInsetsMake(0, 0, 24, 0);
     if (@available(iOS 15.0, *)) self.table.sectionHeaderTopPadding = 0;
     [self.view addSubview:self.table];
-    [LHUIStyle pinColumn:self.table to:self.view inset:18];
+    // 单元格自己已经有 18 的内边距，表格只按整屏铺，否则会和页头差出两层留白
+    [LHUIStyle pinColumn:self.table to:self.view inset:0 maxWidth:[LHUIStyle contentMaxWidth] + 36];
     [NSLayoutConstraint activateConstraints:@[
         [self.table.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]

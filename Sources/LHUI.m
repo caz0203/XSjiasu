@@ -126,15 +126,21 @@ static const CGFloat LHUIMaxContentWidth = 680.0;
 + (void)pinColumn:(UIView *)view to:(UIView *)host inset:(CGFloat)inset maxWidth:(CGFloat)maxWidth {
     if (!view || !host) return;
     view.translatesAutoresizingMaskIntoConstraints = NO;
-    // 铺满到留白的这条用 998：宽屏下让位给上限，窄屏下自然撑满
-    NSLayoutConstraint *fill = [view.leadingAnchor constraintEqualToAnchor:host.leadingAnchor constant:inset];
-    fill.priority = 998;
+    CGFloat cap = MAX(maxWidth, 1);
+    // 宽度用「等于」而不是「左边贴住」：约束被打破时宽度仍然有解，
+    // 不会退化成由内部 intrinsic 宽度决定的细条。
+    NSLayoutConstraint *fill = [view.widthAnchor constraintEqualToAnchor:host.widthAnchor
+                                                               constant:-inset * 2];
+    fill.priority = 999;
+    NSLayoutConstraint *preferMax = [view.widthAnchor constraintEqualToConstant:cap];
+    preferMax.priority = 998;
     [NSLayoutConstraint activateConstraints:@[
         [view.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
-        [view.widthAnchor constraintLessThanOrEqualToConstant:MAX(maxWidth, 1)],
+        [view.widthAnchor constraintLessThanOrEqualToConstant:cap],
         [view.leadingAnchor constraintGreaterThanOrEqualToAnchor:host.leadingAnchor constant:inset],
         [view.trailingAnchor constraintLessThanOrEqualToAnchor:host.trailingAnchor constant:-inset],
-        fill
+        fill,
+        preferMax
     ]];
 }
 
@@ -147,11 +153,14 @@ static const CGFloat LHUIMaxContentWidth = 680.0;
     track.active = YES;
     NSLayoutConstraint *fill = [view.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor
                                                                constant:-inset * 2];
-    fill.priority = 998;
+    fill.priority = 999;
+    NSLayoutConstraint *preferMax = [view.widthAnchor constraintEqualToConstant:LHUIMaxContentWidth];
+    preferMax.priority = 998;
     [NSLayoutConstraint activateConstraints:@[
         [view.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
         [view.widthAnchor constraintLessThanOrEqualToConstant:LHUIMaxContentWidth],
-        fill
+        fill,
+        preferMax
     ]];
 }
 
@@ -190,7 +199,11 @@ static const CGFloat LHUIMaxContentWidth = 680.0;
 }
 
 + (UIView *)backdrop {
-    return [[LHBackdropView alloc] initWithFrame:CGRectZero];
+    LHBackdropView *v = [[LHBackdropView alloc] initWithFrame:CGRectZero];
+    // 全部调用方都用约束铺满；这里统一关掉自动转换，
+    // 否则零尺寸 frame 会变成必需约束，把父视图宽度挤成 0。
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    return v;
 }
 
 + (UIView *)glassCard {

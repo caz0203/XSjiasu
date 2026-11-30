@@ -115,16 +115,19 @@ static char kPreviewPathKey;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat pad = 18;
-    self.card.frame = CGRectMake(pad, 5, self.contentView.bounds.size.width - pad * 2, self.contentView.bounds.size.height - 10);
+    CGFloat rowH = self.contentView.bounds.size.height;
+    self.card.frame = CGRectMake(pad, 4, self.contentView.bounds.size.width - pad * 2, rowH - 8);
     CGFloat w = self.card.bounds.size.width;
-    self.iconBox.frame = CGRectMake(14, 15, 34, 34);
+    CGFloat h = self.card.bounds.size.height;
+    self.iconBox.frame = CGRectMake(14, 14, 34, 34);
     self.icon.frame = CGRectMake(9, 9, 16, 16);
-    self.stateButton.frame = CGRectMake(w - 14 - 30, 14, 30, 30);
-    self.titleLabel.frame = CGRectMake(58, 11, w - 58 - 62, 19);
-    self.percentLabel.frame = CGRectMake(w - 66, 12, 52, 14);
-    self.detailLabel.frame = CGRectMake(58, 32, w - 58 - 16, 14);
-    self.metaLabel.frame = CGRectMake(58, 47, w - 58 - 16, 13);
-    self.track.frame = CGRectMake(14, 69, w - 28, 4);
+    self.stateButton.frame = CGRectMake(w - 14 - 30, 13, 30, 30);
+    self.titleLabel.frame = CGRectMake(58, 10, w - 58 - 74, 19);
+    self.percentLabel.frame = CGRectMake(w - 66, 11, 52, 14);
+    self.detailLabel.frame = CGRectMake(58, 31, w - 58 - 16, 14);
+    self.metaLabel.frame = CGRectMake(58, 46, w - 58 - 16, 13);
+    // 进度条贴着卡片底部 15pt，上方内容与下方留白对称
+    self.track.frame = CGRectMake(14, h - 19, w - 28, 4);
     CGFloat fillW = MAX(0, MIN(1.0, _progressValue)) * (w - 28);
     self.fill.frame = CGRectMake(0, 0, fillW, 4);
 }
@@ -210,7 +213,7 @@ static char kPreviewPathKey;
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.backgroundColor = [UIColor clearColor];
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.table.rowHeight = 104;
+    self.table.rowHeight = 98;
     self.table.contentInset = UIEdgeInsetsMake(0, 0, 24, 0);
     self.table.delegate = self;
     self.table.dataSource = self;
@@ -700,12 +703,13 @@ static char kPreviewPathKey;
         [head.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [head.heightAnchor constraintEqualToConstant:50],
 
-        [container.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:2],
+        [container.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:10],
         [container.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
-    // 页头与内容列同宽；内容容器多留两侧，单元格自己还有 18 的内边距
+    // 页头直接是内容列；容器按整屏铺，子页面里的卡片自己留 18，
+    // 两边刚好落在同一条竖线上，不会叠成 36。
     [LHUIStyle pinColumn:head to:self.view inset:18 maxWidth:[LHUIStyle contentMaxWidth]];
-    [LHUIStyle pinColumn:container to:self.view inset:18];
+    [LHUIStyle pinColumn:container to:self.view inset:0 maxWidth:[LHUIStyle contentMaxWidth] + 36];
 
     self.downloads = [LHDownloadsViewController new];
     self.files = [LHFilesViewController new];
