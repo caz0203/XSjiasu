@@ -162,12 +162,53 @@ static BOOL MDListMarker(NSString *line,
     return YES;
 }
 
+/// CommonMark 的 HTML block type 6 标签表：只有这些标签开头的行才整块当 HTML
+static NSSet<NSString *> *MDBlockTags(void) {
+    static NSSet<NSString *> *set = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        set = [NSSet setWithArray:@[
+            @"address", @"article", @"aside", @"base", @"basefont", @"blockquote", @"body",
+            @"caption", @"center", @"col", @"colgroup", @"dd", @"details", @"dialog", @"dir",
+            @"div", @"dl", @"dt", @"fieldset", @"figcaption", @"figure", @"footer", @"form",
+            @"frame", @"frameset", @"h1", @"h2", @"h3", @"h4", @"h5", @"h6", @"head",
+            @"header", @"hr", @"html", @"iframe", @"legend", @"li", @"link", @"main", @"menu",
+            @"menuitem", @"nav", @"noframes", @"ol", @"optgroup", @"option", @"p", @"param",
+            @"search", @"section", @"summary", @"table", @"tbody", @"td", @"tfoot", @"th",
+            @"thead", @"title", @"tr", @"track", @"ul", @"pre", @"script", @"style", @"textarea"
+        ]];
+    });
+    return set;
+}
+
 static BOOL MDHTMLBlockStart(NSString *trim) {
     if (trim.length < 2 || [trim characterAtIndex:0] != '<') return NO;
     NSString *low = trim.lowercaseString;
     if ([low hasPrefix:@"<http://"] || [low hasPrefix:@"<https://"] || [low hasPrefix:@"<mailto:"]) return NO;
     unichar c = [trim characterAtIndex:1];
-    if (c == '/' || c == '!' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return YES;
+    if (!(c == '/' || c == '!' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return NO;
+
+    // 块级标签：整块原样输出，直到空行
+    NSUInteger nameStart = (c == '/') ? 2 : 1;
+    NSString *tag = nil;
+    if (nameStart < trim.length) {
+        NSUInteger span = MIN((NSUInteger)24, trim.length - nameStart);
+        NSRange bad = [trim rangeOfCharacterFromSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]
+                                            options:0
+                                              range:NSMakeRange(nameStart, span)];
+        NSUInteger nameEnd = (bad.location == NSNotFound) ? nameStart + span : bad.location;
+        if (nameEnd > nameStart) {
+            tag = [[trim substringWithRange:NSMakeRange(nameStart, nameEnd - nameStart)] lowercaseString];
+        }
+    }
+    if (tag.length && [MDBlockTags() containsObject:tag]) return YES;
+
+    // 行内标签：只有整行就是一个完整标签（后面没有别的文字）才算 HTML block
+    if ([trim hasSuffix:@">"] &&
+        [[trim componentsSeparatedByString:@"<"] count] == 2 &&
+        [[trim componentsSeparatedByString:@">"] count] == 2) {
+        return YES;
+    }
     return NO;
 }
 

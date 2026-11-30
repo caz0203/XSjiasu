@@ -11,8 +11,8 @@
 | 包名 | `com.shilian.linkharvest` |
 | 版本 | 3.5.0 (21) |
 | 最低系统 | iOS 16.0，arm64 |
-| 安装包 | `FileDownloadAssistant-3.5.0-ios16.ipa` · 761 KB |
-| SHA-256 | `9942956a4d466fbd74a72c79e5bfce44e11a3aaed847b7213d67c35f9d1506b5` |
+| 安装包 | `FileDownloadAssistant-3.5.0-ios16.ipa` · 762 KB |
+| SHA-256 | `13a9c372f20df5d246bbd41524f968e52dd0b4401f89c2874d20bc7c5e59875c` |
 | 体积 | 纯 Objective-C + 系统框架，无第三方二进制 |
 | 安装方式 | TrollStore 巨魔 / 证书签名（Sideloadly、Esign、AltStore、爱思） |
 | 作者 | 小帅 · 57844458@qq.com |
@@ -46,8 +46,8 @@
 ### 版本信息
 
 - 版本：**3.5.0 (21)**，iOS 16.0+ / arm64
-- 安装包：`FileDownloadAssistant-3.5.0-ios16.ipa` · 761 KB
-- SHA-256：`9942956a4d466fbd74a72c79e5bfce44e11a3aaed847b7213d67c35f9d1506b5`
+- 安装包：`FileDownloadAssistant-3.5.0-ios16.ipa` · 762 KB
+- SHA-256：`13a9c372f20df5d246bbd41524f968e52dd0b4401f89c2874d20bc7c5e59875c`
 
 ---
 
