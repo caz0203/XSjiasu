@@ -1133,6 +1133,10 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.table.frame = [LHUIStyle tableFrameIn:self.view.bounds cellInset:18];
+    UIView *head = self.table.tableHeaderView;
+    if (self.user && (!head || fabs(head.frame.size.width - self.table.bounds.size.width) > 0.5)) {
+        self.table.tableHeaderView = [self headerForUser:self.user];
+    }
 }
 
 - (void)loadProfile {
@@ -1150,7 +1154,8 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
 }
 
 - (UIView *)headerForUser:(LHGithubUser *)user {
-    CGFloat w = self.view.bounds.size.width;
+    // 表格在宽屏上限宽，表头必须跟着表格宽度走，否则卡片会被裁掉
+    CGFloat w = self.table.bounds.size.width > 40 ? self.table.bounds.size.width : self.view.bounds.size.width;
     UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 158)];
     UIView *card = GHCard();
     card.frame = CGRectMake(18, 6, w - 36, 140);
