@@ -1050,6 +1050,10 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
                 [LHTools openURL:url.absoluteString];
                 return;
             }
+            if (!self.navigationController) {
+                [LHTools openURL:url.absoluteString];
+                return;
+            }
             LHBrowserViewController *b = [[LHBrowserViewController alloc] initWithURL:url.absoluteString
                                                                              headers:@{}];
             b.hidesBottomBarWhenPushed = YES;

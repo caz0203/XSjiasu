@@ -83,6 +83,7 @@
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self.web stopLoading];
     self.web.navigationDelegate = nil;
     self.web.UIDelegate = nil;
     @try {
