@@ -102,12 +102,10 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
     self.stack.spacing = 16;
     self.stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scroll addSubview:self.stack];
+    [LHUIStyle pinColumnInScroll:self.stack scroll:self.scroll inset:18];
     [NSLayoutConstraint activateConstraints:@[
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.leadingAnchor constant:18],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.trailingAnchor constant:-18],
         [self.stack.topAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.topAnchor constant:10],
-        [self.stack.bottomAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.bottomAnchor constant:-30],
-        [self.stack.widthAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.widthAnchor constant:-36]
+        [self.stack.bottomAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.bottomAnchor constant:-30]
     ]];
 
     [self buildHeader];
@@ -119,6 +117,9 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
     [self buildLoadingOverlay];
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleOpenLink:) name:LHOpenLinkNotification object:nil];
+    // 键盘弹起时给滚动区垫底，最后一张卡片不会被键盘挡住
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillShowNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
     if (self.pendingLink.length) {
         NSString *p = self.pendingLink;
         self.pendingLink = nil;
@@ -143,6 +144,22 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)keyboardChanged:(NSNotification *)note {
+    BOOL showing = ![note.name isEqualToString:UIKeyboardWillHideNotification];
+    CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGFloat overlap = showing ? MAX(0, CGRectGetHeight(self.view.bounds) - CGRectGetMinY([self.view convertRect:end fromView:nil])) : 0;
+    // 首页底部已经有胶囊的让位，键盘再叠加会多出一大截空白；只补键盘超出的部分
+    CGFloat safe = self.view.safeAreaInsets.bottom;
+    CGFloat extra = showing ? MAX(0, overlap - safe) : 0;
+    UIEdgeInsets inset = self.scroll.contentInset;
+    if (fabs(inset.bottom - extra) < 0.5) return;
+    inset.bottom = extra;
+    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.scroll.contentInset = inset;
+        self.scroll.scrollIndicatorInsets = inset;
+    } completion:nil];
 }
 
 - (void)buildHeader {
@@ -1017,12 +1034,10 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
     self.stack.spacing = 14;
     self.stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scroll addSubview:self.stack];
+    [LHUIStyle pinColumnInScroll:self.stack scroll:self.scroll inset:18];
     [NSLayoutConstraint activateConstraints:@[
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.leadingAnchor constant:18],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.trailingAnchor constant:-18],
         [self.stack.topAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.topAnchor constant:14],
-        [self.stack.bottomAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.bottomAnchor constant:-30],
-        [self.stack.widthAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.widthAnchor constant:-36]
+        [self.stack.bottomAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.bottomAnchor constant:-30]
     ]];
 
     [self buildContent];

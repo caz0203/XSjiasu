@@ -1035,9 +1035,8 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     self.table.contentInset = UIEdgeInsetsMake(0, 0, 24, 0);
     if (@available(iOS 15.0, *)) self.table.sectionHeaderTopPadding = 0;
     [self.view addSubview:self.table];
+    [LHUIStyle pinColumn:self.table to:self.view inset:18];
     [NSLayoutConstraint activateConstraints:@[
-        [self.table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.table.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
@@ -1097,7 +1096,9 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 }
 
 - (void)rebuildHeader {
-    CGFloat w = MAX(self.table.bounds.size.width, self.view.bounds.size.width);
+    // 表格限宽后，页头跟着表格宽度走；首次布局前用「内容列 + 两侧留白」估算
+    CGFloat tw = self.table.bounds.size.width;
+    CGFloat w = tw > 40 ? tw : MIN(self.view.bounds.size.width, [LHUIStyle contentMaxWidth] + 36);
     LHPanAccountPanel *panel = [[LHPanAccountPanel alloc] initWithProfiles:[LHPanKit loginProfiles]];
     panel.frame = CGRectMake(0, 0, w, [panel heightForWidth:w]);
 

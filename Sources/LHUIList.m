@@ -698,15 +698,14 @@ static char kPreviewPathKey;
         [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
         [head.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [head.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:18],
-        [head.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-18],
         [head.heightAnchor constraintEqualToConstant:50],
 
         [container.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:2],
-        [container.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [container.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [container.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
+    // 页头与内容列同宽；内容容器多留两侧，单元格自己还有 18 的内边距
+    [LHUIStyle pinColumn:head to:self.view inset:18 maxWidth:[LHUIStyle contentMaxWidth]];
+    [LHUIStyle pinColumn:container to:self.view inset:18];
 
     self.downloads = [LHDownloadsViewController new];
     self.files = [LHFilesViewController new];

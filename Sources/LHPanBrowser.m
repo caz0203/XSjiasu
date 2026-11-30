@@ -356,11 +356,11 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     self.table.refreshControl = rc;
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.table.topAnchor constraintEqualToAnchor:self.sortBar.bottomAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
+    // 目录列表与排序条收在同一条居中列里，iPad 上不会横跨整屏
+    [LHUIStyle pinColumn:self.table to:self.view inset:12];
 
     [self buildStateBox];
     [self buildBottomBar];
@@ -470,8 +470,6 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     [bar addSubview:self.downloadButton];
 
     [NSLayoutConstraint activateConstraints:@[
-        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
         [bar.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-10],
         [bar.heightAnchor constraintEqualToConstant:60],
 
@@ -484,6 +482,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [self.downloadButton.heightAnchor constraintEqualToConstant:42],
         [self.downloadButton.widthAnchor constraintEqualToConstant:132]
     ]];
+    [LHUIStyle pinColumn:bar to:self.view inset:16 maxWidth:[LHUIStyle contentMaxWidth]];
 }
 
 #pragma mark - 排序
@@ -538,8 +537,6 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     bar.accessibilityTraits = UIAccessibilityTraitButton;
 
     [NSLayoutConstraint activateConstraints:@[
-        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [bar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [bar.heightAnchor constraintEqualToConstant:34],
 
@@ -560,6 +557,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         [hair.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
         [hair.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale]
     ]];
+    [LHUIStyle pinColumn:bar to:self.view inset:20];
 
     [self updateSortBar];
 }

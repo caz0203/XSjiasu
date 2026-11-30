@@ -416,23 +416,27 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     CGFloat w = self.view.bounds.size.width;
     CGFloat top = self.view.safeAreaInsets.top + 8;
     CGFloat pad = 16;
+    // 宽屏时收成居中的阅读列，搜索框、分段、结果和空态共用同一条边
+    CGFloat colW = [LHUIStyle columnWidth:w inset:pad];
+    CGFloat colX = (w - colW) / 2.0;
 
     UIView *box = self.field.superview;
-    box.frame = CGRectMake(pad, top, w - pad * 2, 44);
+    box.frame = CGRectMake(colX, top, colW, 44);
     self.field.frame = CGRectMake(35, 6, box.bounds.size.width - 35 - 66, 32);
     self.searchButton.frame = CGRectMake(box.bounds.size.width - 60, 8, 52, 28);
 
-    self.segmentBox.frame = CGRectMake(pad, CGRectGetMaxY(box.frame) + 10, w - pad * 2, 34);
+    self.segmentBox.frame = CGRectMake(colX, CGRectGetMaxY(box.frame) + 10, colW, 34);
     CGFloat sw = (self.segmentBox.bounds.size.width - 8) / 2;
     self.panSegment.frame = CGRectMake(4, 4, sw, 26);
     self.gitSegment.frame = CGRectMake(4 + sw, 4, sw, 26);
 
     CGFloat chipsY = CGRectGetMaxY(self.segmentBox.frame) + 8;
-    self.chips.frame = CGRectMake(0, chipsY, w, 32);
+    self.chips.frame = CGRectMake(colX - pad, chipsY, colW + pad * 2, 32);
     [self layoutChips];
 
     CGFloat tableY = chipsY + 32 + 4;
-    self.table.frame = CGRectMake(0, tableY, w, self.view.bounds.size.height - tableY);
+    CGRect tableF = [LHUIStyle tableFrameIn:CGRectMake(0, tableY, w, self.view.bounds.size.height - tableY) cellInset:pad];
+    self.table.frame = tableF;
     UIEdgeInsets inset = UIEdgeInsetsMake(4, 0, self.view.safeAreaInsets.bottom + 12, 0);
     if (!UIEdgeInsetsEqualToEdgeInsets(self.table.contentInset, inset)) {
         self.table.contentInset = inset;
@@ -440,16 +444,18 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     }
 
     CGFloat emptyY = tableY + 24;
-    self.emptyView.frame = CGRectMake(0, emptyY, w, MAX(0, self.view.bounds.size.height - emptyY - 40));
+    self.emptyView.frame = CGRectMake(tableF.origin.x, emptyY, tableF.size.width,
+                                      MAX(0, self.view.bounds.size.height - emptyY - 40));
+    CGFloat ew = tableF.size.width;
     UIImageView *icon = (UIImageView *)[self.emptyView viewWithTag:100];
     UILabel *title = (UILabel *)[self.emptyView viewWithTag:101];
     UILabel *sub = (UILabel *)[self.emptyView viewWithTag:102];
-    icon.frame = CGRectMake((w - 40) / 2, 14, 40, 40);
-    title.frame = CGRectMake(24, 66, w - 48, 20);
-    sub.frame = CGRectMake(24, 92, w - 48, 34);
+    icon.frame = CGRectMake((ew - 40) / 2, 14, 40, 40);
+    title.frame = CGRectMake(24, 66, ew - 48, 20);
+    sub.frame = CGRectMake(24, 92, ew - 48, 34);
 
     self.spinner.center = CGPointMake(w / 2, tableY + 70);
-    self.statusLabel.frame = CGRectMake(24, tableY + 16, w - 48, 18);
+    self.statusLabel.frame = CGRectMake(tableF.origin.x + 24, tableY + 16, ew - 48, 18);
 }
 
 - (void)layoutChips {
@@ -834,9 +840,8 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     self.stack.spacing = 12;
     self.stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scroll addSubview:self.stack];
+    [LHUIStyle pinColumnInScroll:self.stack scroll:self.scroll inset:16];
     [NSLayoutConstraint activateConstraints:@[
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.leadingAnchor constant:16],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.trailingAnchor constant:-16],
         [self.stack.topAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.topAnchor constant:12],
         [self.stack.bottomAnchor constraintEqualToAnchor:self.scroll.contentLayoutGuide.bottomAnchor constant:-28]
     ]];

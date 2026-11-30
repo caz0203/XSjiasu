@@ -20,6 +20,19 @@ extern NSString *const LHOpenLinkNotification;
 + (UIView *)backdrop;
 + (UIView *)glassCard;   // 液态玻璃卡：毛玻璃 + 渐变描边 + 阴影
 + (UIView *)appLogo:(CGFloat)size;
+#pragma mark - 响应式宽度
+/// 内容列最大宽度：iPhone 竖屏铺满，iPad / 横屏收成 680 的居中列
++ (CGFloat)contentMaxWidth;
+/// 内容列宽度：可用宽度减两侧留白，且不超过最大宽度
++ (CGFloat)columnWidth:(CGFloat)available inset:(CGFloat)inset;
+/// 表格 frame：单元格自带 inset 时，表格宽度要多留两侧，内容才正好落在列里
++ (CGRect)tableFrameIn:(CGRect)bounds cellInset:(CGFloat)inset;
+/// Auto Layout 居中列：窄屏铺满到留白，宽屏限宽居中
++ (void)pinColumn:(UIView *)view to:(UIView *)host inset:(CGFloat)inset;
++ (void)pinColumn:(UIView *)view to:(UIView *)host inset:(CGFloat)inset maxWidth:(CGFloat)maxWidth;
+/// 滚动页里的内容栈：宽度跟随可视区，宽屏限宽居中
++ (void)pinColumnInScroll:(UIView *)view scroll:(UIScrollView *)scroll inset:(CGFloat)inset;
+
 /// 统一页头：25pt 粗标题 + 12pt 副标题 + 可选 38×38 右侧按钮；高度 50
 + (UIView *)pageHeader:(NSString *)title subtitle:(nullable NSString *)subtitle accessory:(nullable UIButton *)accessory;
 /// 同一页头，右侧可换成任意控件（如分段切换），宽度自定、高度 38

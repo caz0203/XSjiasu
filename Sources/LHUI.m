@@ -25,6 +25,11 @@
 
 NSString *const LHOpenLinkNotification = @"LHOpenLinkNotification";
 
+/// 内容列上限。iPad 竖屏 768 时两侧各留 44，横屏 1024 时居中一块 680 的阅读区；
+/// iPhone 最大 440，仍按两侧 18 铺满，不受影响。
+static const CGFloat LHUIMaxContentWidth = 680.0;
+
+
 #pragma mark - 液态玻璃卡片
 
 @interface LHGlassCard : UIView
@@ -96,6 +101,59 @@ NSString *const LHOpenLinkNotification = @"LHOpenLinkNotification";
 @end
 
 @implementation LHUIStyle
+
+#pragma mark 响应式宽度
+
++ (CGFloat)contentMaxWidth { return LHUIMaxContentWidth; }
+
++ (CGFloat)columnWidth:(CGFloat)available inset:(CGFloat)inset {
+    CGFloat w = available - inset * 2;
+    if (w <= 0) return 0;
+    return MIN(w, LHUIMaxContentWidth);
+}
+
++ (CGRect)tableFrameIn:(CGRect)bounds cellInset:(CGFloat)inset {
+    CGFloat col = [self columnWidth:bounds.size.width inset:inset];
+    // 表格本身没有内边距，单元格里还有一层 inset，所以表格要比内容列多出两侧
+    CGFloat width = MIN(bounds.size.width, col + inset * 2);
+    return CGRectMake((bounds.size.width - width) / 2.0, bounds.origin.y, width, bounds.size.height);
+}
+
++ (void)pinColumn:(UIView *)view to:(UIView *)host inset:(CGFloat)inset {
+    [self pinColumn:view to:host inset:inset maxWidth:LHUIMaxContentWidth + inset * 2];
+}
+
++ (void)pinColumn:(UIView *)view to:(UIView *)host inset:(CGFloat)inset maxWidth:(CGFloat)maxWidth {
+    if (!view || !host) return;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    // 铺满到留白的这条用 998：宽屏下让位给上限，窄屏下自然撑满
+    NSLayoutConstraint *fill = [view.leadingAnchor constraintEqualToAnchor:host.leadingAnchor constant:inset];
+    fill.priority = 998;
+    [NSLayoutConstraint activateConstraints:@[
+        [view.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
+        [view.widthAnchor constraintLessThanOrEqualToConstant:MAX(maxWidth, 1)],
+        [view.leadingAnchor constraintGreaterThanOrEqualToAnchor:host.leadingAnchor constant:inset],
+        [view.trailingAnchor constraintLessThanOrEqualToAnchor:host.trailingAnchor constant:-inset],
+        fill
+    ]];
+}
+
++ (void)pinColumnInScroll:(UIView *)view scroll:(UIScrollView *)scroll inset:(CGFloat)inset {
+    if (!view || !scroll) return;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    // 先把内容区宽度钉在可视区宽度上，纵向滚动的内容才不会算出一条横向可滚的缝
+    NSLayoutConstraint *track = [scroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor];
+    track.priority = 999;
+    track.active = YES;
+    NSLayoutConstraint *fill = [view.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor
+                                                               constant:-inset * 2];
+    fill.priority = 998;
+    [NSLayoutConstraint activateConstraints:@[
+        [view.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
+        [view.widthAnchor constraintLessThanOrEqualToConstant:LHUIMaxContentWidth],
+        fill
+    ]];
+}
 
 + (UINavigationController *)wrap:(UIViewController *)vc title:(NSString *)title {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];

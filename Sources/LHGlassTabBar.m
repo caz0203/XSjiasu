@@ -3,7 +3,8 @@
 
 static const CGFloat LHBarHeight = 64.0;
 static const CGFloat LHBarSide = 18.0;
-static const CGFloat LHIndicatorW = 74.0;
+/// 宽屏（iPad / 横屏）下胶囊不再拉长，收成一条居中的 520 宽
+static const CGFloat LHBarMaxWidth = 520.0;
 /// 内容底部在胶囊之上再留一点空，滚到底最后一行不会被压住
 static const CGFloat LHBarClearance = 20.0;
 
@@ -327,14 +328,16 @@ static const CGFloat LHBarClearance = 20.0;
     _container.frame = self.view.bounds;
 
     CGFloat bottomSafe = self.view.safeAreaInsets.bottom;
-    CGFloat side = LHBarSide;
-    CGFloat width = MAX(0, self.view.bounds.size.width - side * 2);
+    // 横屏时刘海在左右两侧，胶囊要跟着躲开
+    CGFloat side = LHBarSide + MAX(self.view.safeAreaInsets.left, self.view.safeAreaInsets.right);
+    CGFloat width = MIN(MAX(0, self.view.bounds.size.width - side * 2), LHBarMaxWidth);
+    CGFloat x = (self.view.bounds.size.width - width) / 2.0;
     // 有 home indicator 时贴着安全区上沿 2pt，没有就离底 16pt
     CGFloat bottom = bottomSafe > 0 ? bottomSafe + 2 : 16;
     // 收起时 bar 带着位移 transform，先归零再排 frame，避免 frame/transform 互相打架
     CGAffineTransform saved = _bar.transform;
     _bar.transform = CGAffineTransformIdentity;
-    _bar.frame = CGRectMake(side, self.view.bounds.size.height - bottom - LHBarHeight, width, LHBarHeight);
+    _bar.frame = CGRectMake(x, self.view.bounds.size.height - bottom - LHBarHeight, width, LHBarHeight);
     _bar.transform = saved;
     _blur.frame = _bar.bounds;
     _border.frame = _bar.bounds;
@@ -381,7 +384,8 @@ static const CGFloat LHBarClearance = 20.0;
     if (idx < 0 || idx >= (NSInteger)self.items.count) return CGRectZero;
     CGFloat itemW = _bar.bounds.size.width / MAX((CGFloat)self.items.count, 1);
     if (itemW <= 1) return CGRectZero;
-    CGFloat w = MIN(LHIndicatorW, itemW - 10);
+    // iPhone 上药丸约 74 宽；iPad 页签变宽后药丸跟着长一点，但不超过 96
+    CGFloat w = MIN(96.0, MAX(44.0, itemW - 10));
     CGFloat h = 46;
     CGFloat x = idx * itemW + (itemW - w) / 2.0;
     return CGRectMake(x, (LHBarHeight - h) / 2.0, w, h);

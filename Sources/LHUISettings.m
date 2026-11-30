@@ -83,28 +83,29 @@
         [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [self.table.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
+    // 系统分组表自带 20 的边距，宽屏时表格收到 720，内容正好是 680 的阅读列
+    [LHUIStyle pinColumn:self.table to:self.view inset:0 maxWidth:[LHUIStyle contentMaxWidth] + 40];
     [self buildBrandHeader];
     [self rebuild];
 }
 
 - (void)buildBrandHeader {
-    CGFloat w = self.view.bounds.size.width;
+    CGFloat w = MAX(self.view.bounds.size.width, 320);
     UIView *head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 148)];
     head.backgroundColor = UIColor.clearColor;
 
     UILabel *title = [LHTheme label:@"我的" font:[LHTheme f:25 w:UIFontWeightBold] color:[LHTheme text]];
-    title.frame = CGRectMake(20, 4, w - 40, 32);
+    title.tag = 1001;
     [head addSubview:title];
 
     UILabel *subtitle = [LHTheme label:@"外观、下载、账号与备份" font:[LHTheme f:12 w:UIFontWeightRegular] color:[LHTheme textDim]];
-    subtitle.frame = CGRectMake(20, 37, w - 40, 17);
+    subtitle.tag = 1002;
     [head addSubview:subtitle];
 
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(20, 60, w - 40, 76)];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectZero];
+    card.tag = 1003;
     card.backgroundColor = [LHTheme card];
     card.layer.cornerRadius = 18;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -123,20 +124,21 @@
     icon.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     [card addSubview:icon];
 
-    NSString *shortVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"3.2.0";
+    NSString *shortVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"3.4.0";
     UILabel *name = [LHTheme label:@"文件下载助手" font:[LHTheme f:16.5 w:UIFontWeightBold] color:[LHTheme text]];
-    name.frame = CGRectMake(74, 13, w - 40 - 74 - 16, 21);
+    name.tag = 1004;
     [card addSubview:name];
 
     UILabel *sub = [LHTheme label:[NSString stringWithFormat:@"版本 %@ · 作者 小帅", shortVer]
                             font:[LHTheme f:11 w:UIFontWeightRegular] color:[LHTheme textDim]];
-    sub.frame = CGRectMake(74, 35, w - 40 - 74 - 16, 16);
+    sub.tag = 1005;
     [card addSubview:sub];
 
     UILabel *author = [LHTheme label:@"57844458@qq.com" font:[LHTheme f:10 w:UIFontWeightRegular] color:[LHTheme textFaint]];
-    author.frame = CGRectMake(74, 51, w - 40 - 74 - 16, 14);
+    author.tag = 1006;
     [card addSubview:author];
 
+    [self layoutBrandHeader:head width:w];
     self.table.tableHeaderView = head;
 
     UIView *foot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 64)];
@@ -145,23 +147,45 @@
     line.numberOfLines = 2;
     line.textAlignment = NSTextAlignmentCenter;
     line.frame = foot.bounds;
+    line.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [foot addSubview:line];
     self.table.tableFooterView = foot;
 }
 
+/// 页头跟着表格宽度重排：宽屏时表格限宽，卡片也不再横跨整块屏
+- (void)layoutBrandHeader:(UIView *)head width:(CGFloat)w {
+    CGFloat pad = 20;
+    CGFloat inner = w - pad * 2;
+    UILabel *title = (UILabel *)[head viewWithTag:1001];
+    UILabel *subtitle = (UILabel *)[head viewWithTag:1002];
+    UIView *card = [head viewWithTag:1003];
+    UILabel *name = (UILabel *)[head viewWithTag:1004];
+    UILabel *sub = (UILabel *)[head viewWithTag:1005];
+    UILabel *author = (UILabel *)[head viewWithTag:1006];
+
+    title.frame = CGRectMake(pad, 4, inner, 32);
+    subtitle.frame = CGRectMake(pad, 37, inner, 17);
+    card.frame = CGRectMake(pad, 60, inner, 76);
+
+    CGFloat textX = 74;
+    CGFloat textW = MAX(0, inner - textX - 16);
+    name.frame = CGRectMake(textX, 13, textW, 21);
+    sub.frame = CGRectMake(textX, 35, textW, 16);
+    author.frame = CGRectMake(textX, 51, textW, 14);
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    CGFloat w = self.table.bounds.size.width;
+    if (w <= 40) return;
     UIView *head = self.table.tableHeaderView;
-    if (head) {
-        CGRect f = head.frame;
-        f.size.width = self.table.bounds.size.width;
-        head.frame = f;
+    if (head && fabs(head.frame.size.width - w) > 0.5) {
+        head.frame = CGRectMake(0, 0, w, 148);
+        [self layoutBrandHeader:head width:w];
     }
     UIView *foot = self.table.tableFooterView;
-    if (foot) {
-        CGRect f = foot.frame;
-        f.size.width = self.table.bounds.size.width;
-        foot.frame = f;
+    if (foot && fabs(foot.frame.size.width - w) > 0.5) {
+        foot.frame = CGRectMake(0, 0, w, 64);
     }
 }
 

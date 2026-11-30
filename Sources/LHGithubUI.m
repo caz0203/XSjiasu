@@ -442,21 +442,26 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
     CGFloat w = self.view.bounds.size.width;
     CGFloat top = self.view.safeAreaInsets.top + 8;
 
-    self.searchBox.frame = CGRectMake(18, top, w - 36, 44);
+    // 搜索框、分段、列表收在同一条居中内容列里；chips / table 往外扩 18，
+    // 让它们内部的 18 留白正好落在列边上
+    CGFloat colW = [LHUIStyle columnWidth:w inset:18];
+    CGFloat colX = (w - colW) / 2.0;
+
+    self.searchBox.frame = CGRectMake(colX, top, colW, 44);
     self.field.frame = CGRectMake(35, 6, self.searchBox.bounds.size.width - 47, 32);
 
-    self.segmentBox.frame = CGRectMake(18, CGRectGetMaxY(self.searchBox.frame) + 10, w - 36, 34);
+    self.segmentBox.frame = CGRectMake(colX, CGRectGetMaxY(self.searchBox.frame) + 10, colW, 34);
     CGFloat sw = (self.segmentBox.bounds.size.width - 8) / 3.0;
     for (NSInteger i = 0; i < (NSInteger)self.typeButtons.count; i++) {
         self.typeButtons[i].frame = CGRectMake(4 + sw * i, 4, sw, 26);
     }
 
     CGFloat chipsY = CGRectGetMaxY(self.segmentBox.frame) + 6;
-    self.chips.frame = CGRectMake(0, chipsY, w, 30);
+    self.chips.frame = CGRectMake(colX - 18, chipsY, colW + 36, 30);
     [self layoutChips];
 
     CGFloat tableY = chipsY + 30;
-    self.table.frame = CGRectMake(0, tableY, w, self.view.bounds.size.height - tableY);
+    self.table.frame = [LHUIStyle tableFrameIn:CGRectMake(0, tableY, w, self.view.bounds.size.height - tableY) cellInset:18];
     self.table.contentInset = UIEdgeInsetsMake(2, 0, self.view.safeAreaInsets.bottom + 24, 0);
     self.spinner.center = CGPointMake(w / 2, tableY + 80);
 }
@@ -804,6 +809,11 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
     [self loadPage:1];
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.table.frame = [LHUIStyle tableFrameIn:self.view.bounds cellInset:18];
+}
+
 - (void)reload {
     [self loadPage:1];
 }
@@ -918,6 +928,7 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    self.table.frame = [LHUIStyle tableFrameIn:self.view.bounds cellInset:18];
     self.spinner.center = CGPointMake(self.view.bounds.size.width / 2, 90);
 }
 
@@ -1119,6 +1130,11 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
     [self loadPage:1];
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.table.frame = [LHUIStyle tableFrameIn:self.view.bounds cellInset:18];
+}
+
 - (void)loadProfile {
     __weak typeof(self) weakSelf = self;
     [LHSearchKit ghUserProfile:self.login completion:^(LHGithubUser *user, NSString *error) {
@@ -1250,9 +1266,8 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
     stack.spacing = 14;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
+    [LHUIStyle pinColumnInScroll:stack scroll:scroll inset:18];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:18],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-18],
         [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
         [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-32]
     ]];
@@ -1338,8 +1353,13 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
 
 - (void)keyboardChanged:(NSNotification *)note {
     BOOL hiding = [note.name isEqualToString:UIKeyboardWillHideNotification];
-    CGRect kb = hiding ? CGRectZero : [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    UIEdgeInsets inset = UIEdgeInsetsMake(0, 0, hiding ? 0 : kb.size.height, 0);
+    CGFloat overlap = 0;
+    if (!hiding) {
+        // iPad 上键盘可能是浮动/分屏的，按与当前视图的实际重叠算，别直接用键盘总高
+        CGRect kb = [self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+        overlap = MAX(0, CGRectGetHeight(self.view.bounds) - CGRectGetMinY(kb));
+    }
+    UIEdgeInsets inset = UIEdgeInsetsMake(0, 0, overlap, 0);
     [UIView animateWithDuration:0.2 animations:^{
         self.scroll.contentInset = inset;
         self.scroll.scrollIndicatorInsets = inset;
@@ -1437,11 +1457,18 @@ static void GHLoadAvatar(NSString *url, UIImageView *iv) {
                 self.textView.text = nil;
                 UILabel *l = GHLabel(error.length ? error : @"读取失败", 12, UIFontWeightRegular, [LHTheme textFaint]);
                 l.numberOfLines = 0;
-                l.frame = CGRectMake(16, 20, self.view.bounds.size.width - 32, 60);
+                CGRect col = [LHUIStyle tableFrameIn:self.view.bounds cellInset:16];
+                l.frame = CGRectMake(col.origin.x + 16, 20, col.size.width - 32, 60);
                 [self.view addSubview:l];
             }
         }];
     }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 代码预览也不再横跨整块 iPad 屏，收成居中的阅读列
+    self.textView.frame = [LHUIStyle tableFrameIn:self.view.bounds cellInset:16];
 }
 
 - (void)saveToDownloads {

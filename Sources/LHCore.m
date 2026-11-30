@@ -200,7 +200,7 @@
         UILabel *lab = [LHTheme label:message font:[LHTheme f:14 w:UIFontWeightMedium] color:[LHTheme resolve:[LHTheme text]]];
         lab.numberOfLines = 0;
         lab.textAlignment = NSTextAlignmentCenter;
-        CGSize size = [lab sizeThatFits:CGSizeMake(win.bounds.size.width - 96, 400)];
+        CGSize size = [lab sizeThatFits:CGSizeMake(MIN(win.bounds.size.width - 96, 320), 400)];
 
         UIView *box = [UIView new];
         box.frame = CGRectMake(0, 0, size.width + 34, size.height + 24);
@@ -498,7 +498,7 @@ static __weak UIWindow *LHThemeWindow;
 + (UIColor *)line { return [self dark:0x272F3F light:0xE3E8F1]; }
 + (UIColor *)text { return [self dark:0xF3F5F9 light:0x11141B]; }
 + (UIColor *)textDim { return [self dark:0x98A1B4 light:0x565F70]; }
-+ (UIColor *)textFaint { return [self dark:0x646E82 light:0x8A93A4]; }
++ (UIColor *)textFaint { return [self dark:0x7B869B light:0x6E7789]; }
 + (UIColor *)accent { return [self dark:0x5B8CFF light:0x3A6DF0]; }
 + (UIColor *)accent2 { return [self dark:0x22D3EE light:0x0E93AC]; }
 + (UIColor *)success { return [self dark:0x34D399 light:0x0E9E68]; }
