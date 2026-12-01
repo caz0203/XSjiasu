@@ -489,6 +489,43 @@ static NSString *LHYunsoCookie(void) {
     });
 }
 
++ (void)trendingGithubSinceDays:(NSInteger)days
+                     completion:(void (^)(NSArray<LHGithubRepo *> *_Nullable, NSString *_Nullable))completion {
+    NSInteger span = days >= 30 ? 30 : 7;
+    NSDate *since = [NSDate dateWithTimeIntervalSinceNow:-span * 86400.0];
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+    f.dateFormat = @"yyyy-MM-dd";
+    // 7 天窗口放宽门槛，30 天窗口抬高，避免榜单被小项目铺满
+    NSInteger floorStars = span >= 30 ? 300 : 50;
+    NSString *q = [NSString stringWithFormat:@"created:>%@ stars:>%ld",
+                   [f stringFromDate:since], (long)floorStars];
+    NSString *url = [NSString stringWithFormat:
+        @"https://api.github.com/search/repositories?q=%@&sort=stars&order=desc&per_page=12",
+        [LHTools encodeURIComponent:q]];
+
+    LHRequest(@"GET", url, [self githubHeaders], nil, ^(NSData *data, NSInteger status, NSString *error) {
+        if (error) { completion(@[], error); return; }
+        if (status != 200) {
+            completion(@[], [self githubError:data status:status fallback:@"热门项目暂时取不到"]);
+            return;
+        }
+        id json = LHJSON(data);
+        NSArray *items = [json isKindOfClass:NSDictionary.class] ? json[@"items"] : nil;
+        if (![items isKindOfClass:NSArray.class]) {
+            completion(@[], @"GitHub 没有返回热门项目");
+            return;
+        }
+        NSMutableArray *repos = [NSMutableArray array];
+        for (NSDictionary *d in items) {
+            LHGithubRepo *r = [self repoFromDictionary:d];
+            if (r) [repos addObject:r];
+        }
+        completion(repos, repos.count ? nil : @"这段时间还没有攒够热度的新项目");
+    });
+}
+
 + (LHGithubRepo *)repoFromDictionary:(NSDictionary *)d {
     if (![d isKindOfClass:NSDictionary.class]) return nil;
     NSString *full = d[@"full_name"];

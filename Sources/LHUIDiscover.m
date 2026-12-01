@@ -4,6 +4,7 @@
 //
 
 #import "LHUIDiscover.h"
+#import "LHTrending.h"
 #import <objc/runtime.h>
 #import "LHUI.h"
 #import "LHPanKit.h"
@@ -230,6 +231,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIView *head;
+@property (nonatomic, strong) LHTrendingView *trending;
 
 @property (nonatomic, strong) NSArray<LHSearchLink *> *panAll;
 @property (nonatomic, strong) NSArray<LHSearchLink *> *panItems;
@@ -359,6 +361,18 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     // 空态
     [self buildEmptyView];
 
+    // 没搜索时展示的热门发现
+    self.trending = [[LHTrendingView alloc] initWithFrame:CGRectZero];
+    self.trending.githubMode = self.githubMode;
+    self.trending.days = 7;
+    __weak typeof(self) weakSelf = self;
+    self.trending.onSelect = ^(LHTrendingItem *item) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self handleTrending:item];
+    };
+    self.trending.hidden = YES;
+    [self.view addSubview:self.trending];
+
     UIView *head = [LHUIStyle pageHeader:@"资源搜索" subtitle:@"网盘公开分享 · GitHub 开源项目" accessory:nil];
     head.translatesAutoresizingMaskIntoConstraints = YES;
     [self.view addSubview:head];
@@ -459,6 +473,12 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     CGFloat emptyY = tableY + 24;
     self.emptyView.frame = CGRectMake(tableF.origin.x, emptyY, tableF.size.width,
                                       MAX(0, self.view.bounds.size.height - emptyY - 40));
+    self.trending.frame = self.emptyView.frame;
+    UIEdgeInsets trendInset = UIEdgeInsetsMake(0, 0, self.view.safeAreaInsets.bottom + 92, 0);
+    if (!UIEdgeInsetsEqualToEdgeInsets(self.trending.contentInset, trendInset)) {
+        self.trending.contentInset = trendInset;
+        self.trending.scrollIndicatorInsets = trendInset;
+    }
     CGFloat ew = tableF.size.width;
     UIImageView *icon = (UIImageView *)[self.emptyView viewWithTag:100];
     UILabel *title = (UILabel *)[self.emptyView viewWithTag:101];
@@ -492,9 +512,30 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     self.githubMode = git;
     [self updateSegmentAppearance];
     [self rebuildChips];
+    self.trending.githubMode = git;
+    if (!self.searched) [self.trending reload];
     [self refreshEmptyState];
     [self.table reloadData];
     if (self.field.text.length) [self runSearch];
+}
+
+- (void)handleTrending:(LHTrendingItem *)item {
+    if (!item) return;
+    if (item.kind == LHTrendingKindKeyword) {
+        self.field.text = item.title;
+        [self runSearch];
+        return;
+    }
+    if (item.kind == LHTrendingKindGithub) {
+        if (![item.payload isKindOfClass:LHGithubRepo.class]) return;
+        LHGithubRepoController *vc = [[LHGithubRepoController alloc] initWithRepo:item.payload];
+        vc.hidesBottomBarWhenPushed = YES;
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
+    if ([item.payload isKindOfClass:LHSearchLink.class]) {
+        [self openPanItem:item.payload];
+    }
 }
 
 - (void)runSearch {
@@ -616,6 +657,29 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     if (self.field.text.length) [self runSearch];
 }
 
+- (BOOL)textFieldShouldClear:(UITextField *)textField {
+    [self resetToTrending];
+    return YES;
+}
+
+- (BOOL)textField:(UITextField *)textField
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    NSString *next = [textField.text stringByReplacingCharactersInRange:range withString:string];
+    if (next.length == 0 && self.searched) [self resetToTrending];
+    return YES;
+}
+
+- (void)resetToTrending {
+    self.searched = NO;
+    self.panItems = @[];
+    self.panAll = @[];
+    self.repos = @[];
+    self.statusLabel.hidden = YES;
+    [self.table reloadData];
+    [self refreshEmptyState];
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [self runSearch];
     return YES;
@@ -625,6 +689,19 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 
 - (void)refreshEmptyState {
     BOOL has = self.githubMode ? self.repos.count > 0 : self.panItems.count > 0;
+
+    // 还没搜过、也没有结果时，空态换成热门推荐 / 热门 Star
+    BOOL wantTrending = !self.searched && !self.loading && !has;
+    self.trending.hidden = !wantTrending;
+    if (wantTrending) {
+        self.emptyView.hidden = YES;
+        self.statusLabel.hidden = YES;
+        self.chips.hidden = YES;
+        [self.trending reloadIfNeeded];
+        return;
+    }
+    self.chips.hidden = NO;
+
     self.emptyView.hidden = has || self.loading;
     if (has || self.loading) return;
 

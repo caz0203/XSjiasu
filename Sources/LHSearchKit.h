@@ -109,6 +109,10 @@ NS_ASSUME_NONNULL_BEGIN
                 sort:(NSString *)sort
           completion:(void (^)(NSArray<LHGithubRepo *> *_Nullable repos, NSString *_Nullable error))completion;
 
+/// 最近 days 天创建、按 star 排序的热门项目；days 传 7 或 30，其它值按 7 处理
++ (void)trendingGithubSinceDays:(NSInteger)days
+                     completion:(void (^)(NSArray<LHGithubRepo *> *_Nullable repos, NSString *_Nullable error))completion;
+
 /// 仓库详情 + 最近 6 个 Release + README 纯文本
 + (void)githubDetail:(NSString *)fullName
           completion:(void (^)(LHGithubRepo *_Nullable repo,
