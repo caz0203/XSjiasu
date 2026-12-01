@@ -16,8 +16,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// 内容高度变化时回调，外部据此更新高度约束
 @property (nonatomic, copy, nullable) void (^onHeightChange)(CGFloat height);
 
-/// 点击链接的回调；不设置时用系统浏览器打开
+/// 点击链接的回调；不设置时用系统浏览器打开。http(s) 链接默认在卡片内浏览，不会走到这里
 @property (nonatomic, copy, nullable) void (^onOpenLink)(NSURL *url);
+
+/// 进入 / 退出卡片内浏览。进入时外部应把高度收成一个固定值，退出时恢复内容高度
+@property (nonatomic, copy, nullable) void (^onBrowseModeChange)(BOOL entering);
+
+/// 是否正在卡片内浏览网页
+@property (nonatomic, assign, readonly, getter=isBrowsing) BOOL browsing;
+
+/// 退出卡片内浏览，回到 README
+- (void)closeBrowse;
 
 /// 渲染 markdown。fullName 形如 owner/repo，ref 是分支名，用来把相对图片和链接补成绝对地址
 - (void)loadMarkdown:(NSString *)markdown fullName:(NSString *)fullName ref:(nullable NSString *)ref;

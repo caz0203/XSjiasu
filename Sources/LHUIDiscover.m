@@ -1077,32 +1077,44 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
         NSLayoutConstraint *readmeHeight = [readmeView.heightAnchor constraintEqualToConstant:180];
         readmeHeight.active = YES;
         __weak NSLayoutConstraint *weakHeight = readmeHeight;
+        __weak LHReadmeView *weakReadme = readmeView;
+        __block CGFloat contentHeight = 180;
 
         __weak typeof(self) weakSelf = self;
         readmeView.onHeightChange = ^(CGFloat height) {
+            contentHeight = MAX(80, height);
             __strong typeof(weakSelf) self = weakSelf;
+            LHReadmeView *rv = weakReadme;
             NSLayoutConstraint *c = weakHeight;
-            if (!self || !c) return;
-            CGFloat target = MAX(80, height);
-            if (fabs(c.constant - target) < 1) return;
-            c.constant = target;
+            if (!self || !rv || !c || rv.browsing) return;
+            if (fabs(c.constant - contentHeight) < 1) return;
+            c.constant = contentHeight;
             [self.view layoutIfNeeded];
         };
-        readmeView.onOpenLink = ^(NSURL *url) {
+        readmeView.onBrowseModeChange = ^(BOOL entering) {
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self || !url) return;
-            if ([url.scheme.lowercaseString isEqualToString:@"mailto"]) {
-                [LHTools openURL:url.absoluteString];
+            LHReadmeView *rv = weakReadme;
+            NSLayoutConstraint *c = weakHeight;
+            if (!self || !rv || !c) return;
+
+            if (!entering) {
+                if (fabs(c.constant - contentHeight) < 1) return;
+                c.constant = contentHeight;
+                [self.view layoutIfNeeded];
                 return;
             }
-            if (!self.navigationController) {
-                [LHTools openURL:url.absoluteString];
-                return;
-            }
-            LHBrowserViewController *b = [[LHBrowserViewController alloc] initWithURL:url.absoluteString
-                                                                             headers:@{}];
-            b.hidesBottomBarWhenPushed = YES;
-            [self.navigationController pushViewController:b animated:YES];
+
+            // 浏览网页时卡片收成固定高度，网页在卡片内滚动；顺手把卡片顶部滚进视野，返回条才看得见
+            CGFloat top = [rv convertRect:rv.bounds toView:self.scroll].origin.y;
+            CGFloat target = MIN(MAX(380, self.view.bounds.size.height * 0.6), 600);
+            if (fabs(c.constant - target) >= 1) c.constant = target;
+            [self.view layoutIfNeeded];
+            [self.scroll layoutIfNeeded];
+
+            CGFloat minY = -self.scroll.adjustedContentInset.top;
+            CGFloat maxY = MAX(minY, self.scroll.contentSize.height - self.scroll.bounds.size.height + self.scroll.adjustedContentInset.bottom);
+            CGFloat y = MIN(MAX(minY, top - 8), maxY);
+            [self.scroll setContentOffset:CGPointMake(self.scroll.contentOffset.x, y) animated:NO];
         };
         [readmeView loadMarkdown:self.readme fullName:self.repo.fullName ref:self.repo.defaultBranch];
         [self.stack addArrangedSubview:readmeView];
