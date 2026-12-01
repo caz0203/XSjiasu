@@ -229,6 +229,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 @property (nonatomic, strong) UIView *emptyView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIView *head;
 
 @property (nonatomic, strong) NSArray<LHSearchLink *> *panAll;
 @property (nonatomic, strong) NSArray<LHSearchLink *> *panItems;
@@ -263,6 +264,8 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     // 作为页签根页面时用沉浸式布局；从账号页推进来时保留导航栏和返回按钮
     BOOL root = self.navigationController.viewControllers.firstObject == self;
     [self.navigationController setNavigationBarHidden:root animated:animated];
+    self.head.hidden = !root;
+    [self.view setNeedsLayout];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -356,6 +359,11 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     // 空态
     [self buildEmptyView];
 
+    UIView *head = [LHUIStyle pageHeader:@"资源搜索" subtitle:@"网盘公开分享 · GitHub 开源项目" accessory:nil];
+    head.translatesAutoresizingMaskIntoConstraints = YES;
+    [self.view addSubview:head];
+    self.head = head;
+
     [self updateSegmentAppearance];
     [self rebuildChips];
     [self refreshEmptyState];
@@ -419,6 +427,11 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     // 宽屏时收成居中的阅读列，搜索框、分段、结果和空态共用同一条边
     CGFloat colW = [LHUIStyle columnWidth:w inset:pad];
     CGFloat colX = (w - colW) / 2.0;
+
+    if (self.head && !self.head.hidden) {
+        self.head.frame = CGRectMake(colX, top, colW, 50);
+        top = CGRectGetMaxY(self.head.frame) + 10;
+    }
 
     UIView *box = self.field.superview;
     box.frame = CGRectMake(colX, top, colW, 44);

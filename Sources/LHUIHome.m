@@ -1,4 +1,5 @@
 #import "LHUI.h"
+#import "LHLinkUI.h"
 #import "LHPanKit.h"
 #import "LHPanCenter.h"
 #import "LHUIDiscover.h"
@@ -64,6 +65,7 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
     self.view.backgroundColor = [LHTheme bg];
 
     // 首页沉浸式：导航栏完全透明，背景渐变一直延伸到状态栏
@@ -163,11 +165,20 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 }
 
 - (void)buildHeader {
-    UIButton *search = [LHUIStyle headerButton:@"magnifyingglass"];
-    [search addTarget:self action:@selector(searchTapped) forControlEvents:UIControlEventTouchUpInside];
-    search.accessibilityLabel = @"聚合搜索";
+    UIButton *link = [UIButton buttonWithType:UIButtonTypeSystem];
+    [link setTitle:@"互联" forState:UIControlStateNormal];
+    [link setImage:[LHTheme symbol:@"antenna.radiowaves.left.and.right" size:13 color:[LHTheme accent]] forState:UIControlStateNormal];
+    [link setTitleColor:[LHTheme accent] forState:UIControlStateNormal];
+    link.titleLabel.font = [LHTheme f:12.5 w:UIFontWeightSemibold];
+    link.backgroundColor = [[LHTheme accent] colorWithAlphaComponent:0.10];
+    link.layer.cornerRadius = 19;
+    link.tintColor = [LHTheme accent];
+    link.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
+    link.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
+    link.accessibilityLabel = @"设备互联";
+    [link addTarget:self action:@selector(openLinkTapped) forControlEvents:UIControlEventTouchUpInside];
 
-    UIView *head = [LHUIStyle pageHeader:@"分享解析" subtitle:@"粘贴链接、网盘分享或磁力，一键解析" accessory:search];
+    UIView *head = [LHUIStyle pageHeader:@"分享解析" subtitle:@"粘贴链接、网盘分享或磁力，一键解析" accessoryView:link width:74];
     [self.stack addArrangedSubview:head];
     [self.stack setCustomSpacing:8 afterView:head];
 }
@@ -447,11 +458,11 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 }
 
 - (void)buildEntries {
-    [self.stack addArrangedSubview:[self entryCardWithIcon:@"magnifyingglass"
+    [self.stack addArrangedSubview:[self entryCardWithIcon:@"laptopcomputer.and.iphone"
                                                      tint:[LHTheme accent]
-                                                    title:@"资源搜索"
-                                                 subtitle:@"全网盘公开分享 · GitHub 开源项目"
-                                                   action:@selector(searchTapped)]];
+                                                    title:@"设备互联"
+                                                 subtitle:@"手机与电脑互传文字、链接和文件"
+                                                   action:@selector(openLinkTapped)]];
     [self.stack setCustomSpacing:10 afterView:self.stack.arrangedSubviews.lastObject];
 
     // 网盘收藏：标题行 + 最多两条，和参考项目的首页收藏卡一致
@@ -639,6 +650,12 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 
 - (void)searchTapped {
     LHSearchViewController *vc = [LHSearchViewController new];
+    vc.hidesBottomBarWhenPushed = YES;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+- (void)openLinkTapped {
+    LHLinkViewController *vc = [LHLinkViewController new];
     vc.hidesBottomBarWhenPushed = YES;
     [self.navigationController pushViewController:vc animated:YES];
 }

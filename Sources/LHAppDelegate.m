@@ -85,18 +85,21 @@
     [super viewDidLoad];
 
     LHHomeViewController *home = [LHHomeViewController new];
+    LHSearchViewController *search = [LHSearchViewController new];
     LHPanCenterViewController *pan = [LHPanCenterViewController new];
     LHTransferViewController *transfer = [LHTransferViewController new];
     LHSettingsViewController *settings = [LHSettingsViewController new];
 
     self.viewControllers = @[
         [LHUIStyle wrap:home title:@""],
+        [LHUIStyle wrap:search title:@"资源"],
         [LHUIStyle wrap:pan title:@"网盘"],
         [LHUIStyle wrap:transfer title:@"传输"],
         [LHUIStyle wrap:settings title:@"我的"]
     ];
     [self configureItems:@[
         @{@"title": @"解析", @"icon": @"link", @"selected": @"link"},
+        @{@"title": @"资源", @"icon": @"magnifyingglass", @"selected": @"magnifyingglass"},
         @{@"title": @"网盘", @"icon": @"cloud", @"selected": @"cloud.fill"},
         @{@"title": @"传输", @"icon": @"arrow.down", @"selected": @"arrow.down.circle.fill"},
         @{@"title": @"我的", @"icon": @"person", @"selected": @"person.fill"}

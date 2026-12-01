@@ -11,7 +11,7 @@ SDK="${SDK:-$HOME/sdks/iPhoneOS16.5.sdk}"
 CLANG="${CLANG:-clang}"
 LDID="${LDID:-ldid}"
 APP_NAME="ShiLian"
-VERSION="3.5.3"
+VERSION="3.6.0"
 IPA_NAME="FileDownloadAssistant-$VERSION-ios16.ipa"
 BUILD_DIR="build"
 
@@ -41,6 +41,7 @@ echo "==> 链接"
   -o "$BUILD_DIR/$APP_NAME" "$BUILD_DIR"/obj/*.o \
   -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation \
   -framework WebKit -framework QuickLook -framework QuartzCore -framework CoreMedia \
+  -framework CoreImage \
   -framework Security -lz \
   -framework CoreGraphics -framework CoreFoundation
 
