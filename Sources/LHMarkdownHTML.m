@@ -877,6 +877,31 @@ static NSString *MDRenderBlocks(NSArray<NSString *> *lines, NSDictionary<NSStrin
 
 #pragma mark - 后处理：相对路径、清理
 
+/// 把 https://host/a/../b 这类路径里的 . / .. 吃掉。
+/// NSURL 大多数时候会自己处理，但 base 末尾没斜杠或路径带百分号编码时不稳，这里兜一层。
+static NSString *MDNormalizeDotSegments(NSString *url) {
+    NSRange scheme = [url rangeOfString:@"://"];
+    if (scheme.location == NSNotFound) return url;
+    NSUInteger start = NSMaxRange(scheme);
+    NSRange slash = [url rangeOfString:@"/" options:0 range:NSMakeRange(start, url.length - start)];
+    if (slash.location == NSNotFound) return url;
+
+    NSString *prefix = [url substringToIndex:start];
+    NSString *host = [url substringWithRange:NSMakeRange(start, slash.location - start)];
+    NSString *path = [url substringFromIndex:slash.location];
+
+    NSMutableArray<NSString *> *stack = [NSMutableArray array];
+    for (NSString *c in [path componentsSeparatedByString:@"/"]) {
+        if (c.length == 0 || [c isEqualToString:@"."]) continue;
+        if ([c isEqualToString:@".."]) {
+            if (stack.count) [stack removeLastObject];
+            continue;
+        }
+        [stack addObject:c];
+    }
+    return [NSString stringWithFormat:@"%@%@/%@", prefix, host, [stack componentsJoinedByString:@"/"]];
+}
+
 static NSString *MDResolveURL(NSString *value, NSString *base) {
     NSString *t = MDTrim(value);
     if (t.length == 0) return value;
@@ -919,7 +944,8 @@ static NSString *MDResolveURL(NSString *value, NSString *base) {
                              [NSCharacterSet URLPathAllowedCharacterSet]];
         u = [NSURL URLWithString:encoded relativeToURL:baseURL];
     }
-    return u.absoluteString ?: value;
+    NSString *resolved = u.absoluteString ?: value;
+    return MDNormalizeDotSegments(resolved);
 }
 
 static NSString *MDReplaceURLAttributes(NSString *html, NSString *rawBase, NSString *blobBase) {
@@ -1122,6 +1148,15 @@ static NSString *MDDocument(NSString *body, BOOL dark) {
                                ref:(NSString *)ref
                             isDark:(BOOL)isDark
 {
+    return [self documentFromMarkdown:markdown fullName:fullName ref:ref basePath:nil isDark:isDark];
+}
+
++ (NSString *)documentFromMarkdown:(NSString *)markdown
+                          fullName:(NSString *)fullName
+                               ref:(NSString *)ref
+                          basePath:(NSString *)basePath
+                            isDark:(BOOL)isDark
+{
     if (markdown.length == 0) {
         return MDDocument(@"<p style=\"color:#8b949e\">这个项目没有 README</p>", isDark);
     }
@@ -1153,10 +1188,17 @@ static NSString *MDDocument(NSString *body, BOOL dark) {
 
     if (fullName.length) {
         NSString *branch = ref.length ? ref : @"HEAD";
-        NSString *rawBase = [NSString stringWithFormat:@"https://raw.githubusercontent.com/%@/%@/",
-                             fullName, branch];
-        NSString *blobBase = [NSString stringWithFormat:@"https://github.com/%@/blob/%@/",
-                              fullName, branch];
+        NSString *dir = basePath ?: @"";
+        while ([dir hasPrefix:@"/"]) dir = [dir substringFromIndex:1];
+        if (dir.length && ![dir hasSuffix:@"/"]) dir = [dir stringByAppendingString:@"/"];
+        if (dir.length) {
+            dir = [dir stringByAddingPercentEncodingWithAllowedCharacters:
+                   [NSCharacterSet URLPathAllowedCharacterSet]] ?: @"";
+        }
+        NSString *rawBase = [NSString stringWithFormat:@"https://raw.githubusercontent.com/%@/%@/%@",
+                             fullName, branch, dir];
+        NSString *blobBase = [NSString stringWithFormat:@"https://github.com/%@/blob/%@/%@",
+                              fullName, branch, dir];
         body = MDReplaceURLAttributes(body, rawBase, blobBase);
         body = MDFixSrcset(body, rawBase);
     }

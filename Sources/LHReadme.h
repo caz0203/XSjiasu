@@ -40,6 +40,13 @@ NS_ASSUME_NONNULL_BEGIN
                            ref:(nullable NSString *)ref
                         isDark:(BOOL)isDark;
 
+/// basePath 是当前文件所在目录，用来把子目录 README 里的相对图片 / 链接补对
++ (NSString *)htmlFromMarkdown:(NSString *)markdown
+                      fullName:(nullable NSString *)fullName
+                           ref:(nullable NSString *)ref
+                      basePath:(nullable NSString *)basePath
+                        isDark:(BOOL)isDark;
+
 @end
 
 NS_ASSUME_NONNULL_END

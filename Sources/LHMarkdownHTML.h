@@ -12,10 +12,17 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LHMarkdownHTML : NSObject
 
 /// 生成完整 HTML 文档（含 GitHub 排版样式与高度上报脚本）
-/// fullName 形如 owner/repo，ref 是分支名；为空时相对路径保持原样
+/// fullName 形如 owner/repo，ref 是分支名；为空时相对路径保持原样。
+/// basePath 是当前文件所在目录（如 docs/readme/），用来把子目录里的 README 相对链接补对
 + (NSString *)documentFromMarkdown:(NSString *)markdown
                           fullName:(nullable NSString *)fullName
                                ref:(nullable NSString *)ref
+                            isDark:(BOOL)isDark;
+
++ (NSString *)documentFromMarkdown:(NSString *)markdown
+                          fullName:(nullable NSString *)fullName
+                               ref:(nullable NSString *)ref
+                          basePath:(nullable NSString *)basePath
                             isDark:(BOOL)isDark;
 
 @end

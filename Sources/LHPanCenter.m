@@ -1140,6 +1140,8 @@ static NSString *LHStarCount(NSInteger n) {
 @property (nonatomic, strong) NSArray<LHGithubRepo *> *stars;   // 订阅：GitHub 星标仓库
 @property (nonatomic, copy) NSString *starsError;
 @property (nonatomic, assign) BOOL loadingStars;
+@property (nonatomic, assign) NSInteger starsToken;   // 请求序号：Star / 取消后丢掉在途的旧列表
+@property (nonatomic, assign) BOOL starsDirty;        // 别处改过 Star，下次进订阅要重新拉
 @property (nonatomic, assign) NSInteger mode;         // 0 收藏 / 1 订阅
 @property (nonatomic, assign) BOOL checking;
 @property (nonatomic, assign) BOOL githubChecked;
@@ -1271,12 +1273,14 @@ static NSString *LHStarCount(NSInteger n) {
         return;
     }
     [self.table reloadData];
-    if (!self.stars && !self.loadingStars) [self loadStars];
+    if (!self.stars || self.starsDirty) [self reloadStars];
 }
 
 - (void)bookmarksChanged {
+    // 仓库页点了 Star / 取消 Star，或者收藏有变动，都标记成「订阅需要重拉」
+    self.starsDirty = YES;
     if (self.mode == 1) {
-        [self loadStars];
+        [self reloadStars];
     } else {
         [self reloadRows];
     }
@@ -1466,9 +1470,13 @@ static NSString *LHStarCount(NSInteger n) {
 }
 
 - (void)checkSubscriptions {
-    if (self.checking) return;
     if (self.mode == 1) {
+        // 订阅是远端列表，刷新时直接重拉；即使上一次还在路上也作废重来
         [self reloadStars];
+        return;
+    }
+    if (self.checking) {
+        [self.table.refreshControl endRefreshing];
         return;
     }
 
@@ -1503,7 +1511,13 @@ static NSString *LHStarCount(NSInteger n) {
 #pragma mark 订阅：GitHub 星标
 
 - (void)reloadStars {
-    self.stars = nil;
+    // 已经有一次请求在跑：作废它再发新的，否则下拉刷新会一直转圈、列表停在旧数据
+    if (self.loadingStars) {
+        self.starsToken += 1;
+        self.loadingStars = NO;
+        self.checking = NO;
+        [self.table.refreshControl endRefreshing];
+    }
     [self loadStars];
 }
 
@@ -1513,6 +1527,7 @@ static NSString *LHStarCount(NSInteger n) {
         self.stars = @[];
         self.starsError = @"还没有登录 GitHub。点上面的 GitHub 卡片填访问令牌，之后在仓库页点 Star 就会出现在这里。";
         self.checking = NO;
+        self.starsDirty = NO;
         [self.table.refreshControl endRefreshing];
         [self.table reloadData];
         [self refreshHead];
@@ -1521,17 +1536,20 @@ static NSString *LHStarCount(NSInteger n) {
 
     self.loadingStars = YES;
     self.checking = YES;
+    self.starsDirty = NO;
+    NSInteger token = ++self.starsToken;
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
 
     __weak typeof(self) weakSelf = self;
     [LHSearchKit ghStarredRepos:1 completion:^(NSArray<LHGithubRepo *> *repos, BOOL hasMore, NSString *error) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
+        if (!self || token != self.starsToken) return;   // 过期结果，丢掉
         self.loadingStars = NO;
         self.checking = NO;
         [self.table.refreshControl endRefreshing];
         if (error.length && repos.count == 0) {
             self.starsError = error;
+            self.starsDirty = YES;   // 下次进页面再补拉一次
         } else {
             self.stars = repos ?: @[];
             self.starsError = nil;
@@ -1673,9 +1691,19 @@ static NSString *LHStarCount(NSInteger n) {
                     done(NO);
                     return;
                 }
-                NSMutableArray *left = [self.stars mutableCopy];
-                [left removeObject:repo];
+                // 列表可能已经被后台请求换成了新数组，用对象身份删会删不掉，这里按 fullName 过滤
+                NSMutableArray<LHGithubRepo *> *left = [NSMutableArray array];
+                for (LHGithubRepo *r in self.stars) {
+                    if (![r.fullName isEqualToString:repo.fullName]) [left addObject:r];
+                }
                 self.stars = left;
+                self.starsError = nil;
+                self.starsDirty = NO;
+                // 作废还在路上的旧列表，免得它回来又把这一行加回去
+                self.starsToken += 1;
+                self.loadingStars = NO;
+                self.checking = NO;
+                [self.table.refreshControl endRefreshing];
                 [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationAutomatic];
                 [self refreshHead];
                 [LHTools toast:@"已取消 Star"];

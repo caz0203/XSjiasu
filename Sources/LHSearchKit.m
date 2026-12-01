@@ -64,6 +64,10 @@ static void LHRequest(NSString *method, NSString *url, NSDictionary<NSString *, 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
     req.HTTPMethod = method;
     req.timeoutInterval = 18;
+    // GitHub 给接口响应加了 max-age=60，GET 命中本地缓存时，刚 Star / 取消 Star 的结果会被旧列表盖回去。
+    if ([u.host.lowercaseString isEqualToString:@"api.github.com"]) {
+        req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    }
     [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) {
         [req setValue:v forHTTPHeaderField:k];
     }];
@@ -665,6 +669,44 @@ static NSString *LHYunsoCookie(void) {
             return;
         }
         completion(repo, releases, readme, nil);
+    });
+}
+
++ (void)fetchGithubText:(NSString *)fullName
+                   path:(NSString *)path
+                    ref:(NSString *)ref
+             completion:(void (^)(NSString *, NSString *))completion {
+    NSString *full = [fullName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSString *p = [path stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    while ([p hasPrefix:@"/"]) p = [p substringFromIndex:1];
+    if (full.length == 0 || p.length == 0) { completion(nil, @"文件路径是空的"); return; }
+
+    NSString *encoded = [p stringByAddingPercentEncodingWithAllowedCharacters:
+                         [NSCharacterSet URLPathAllowedCharacterSet]] ?: p;
+    NSString *url = [NSString stringWithFormat:@"https://api.github.com/repos/%@/contents/%@", full, encoded];
+    if (ref.length && ![ref isEqualToString:@"HEAD"]) {
+        url = [url stringByAppendingFormat:@"?ref=%@", [LHTools encodeURIComponent:ref]];
+    }
+
+    NSMutableDictionary *h = [[self githubHeaders] mutableCopy];
+    h[@"Accept"] = @"application/vnd.github.raw";
+    LHRequest(@"GET", url, h, nil, ^(NSData *data, NSInteger status, NSString *error) {
+        if (error) { completion(nil, error); return; }
+        if (status == 404) {
+            completion(nil, @"这个文件在仓库里找不到了，可能改名或换了分支");
+            return;
+        }
+        if (status != 200) {
+            completion(nil, [self githubError:data status:status fallback:nil]);
+            return;
+        }
+        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (text.length == 0) { completion(nil, @"这个文件不是文本，暂时打不开"); return; }
+        if (text.length > 200000) {
+            text = [[text substringToIndex:200000]
+                    stringByAppendingString:@"\n\n---\n\n*（文件较长，这里只显示前一部分）*"];
+        }
+        completion(text, nil);
     });
 }
 

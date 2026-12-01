@@ -70,6 +70,9 @@ static void LHGRequest(NSString *method,
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
     req.HTTPMethod = method;
     req.timeoutInterval = 20;
+    // GitHub 的接口响应带 Cache-Control: max-age=60，默认策略会把「Star 列表」缓存一分钟。
+    // 取消 Star 之后马上下拉刷新，读到的还是旧列表，看起来像没同步到账号，所以这里统一不走缓存。
+    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) {
         [req setValue:v forHTTPHeaderField:k];
     }];

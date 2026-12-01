@@ -120,6 +120,12 @@ NS_ASSUME_NONNULL_BEGIN
                                NSString *_Nullable readme,
                                NSString *_Nullable error))completion;
 
+/// 读取仓库里的一个文本文件（多语言 README、文档页等），path 形如 docs/readme/README_zh.md
++ (void)fetchGithubText:(NSString *)fullName
+                   path:(NSString *)path
+                    ref:(nullable NSString *)ref
+             completion:(void (^)(NSString *_Nullable text, NSString *_Nullable error))completion;
+
 @end
 
 NS_ASSUME_NONNULL_END
