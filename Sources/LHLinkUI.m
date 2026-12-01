@@ -239,17 +239,19 @@ static NSString *LHLinkSymbolName(NSString *symbol) {
     CGFloat side = MIN(self.view.bounds.size.width - 80, 240);
     CGFloat y = CGRectGetMidY(self.view.bounds) - side / 2;
     CGFloat x = (self.view.bounds.size.width - side) / 2;
-    if (![self.view viewWithTag:901]) {
-        UIView *frameView = [UIView new];
+    UIView *frameView = [self.view viewWithTag:901];
+    if (!frameView) {
+        frameView = [UIView new];
         frameView.tag = 901;
         frameView.backgroundColor = UIColor.clearColor;
         frameView.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.92].CGColor;
         frameView.layer.borderWidth = 2;
         frameView.layer.cornerRadius = 18;
         frameView.userInteractionEnabled = NO;
-        frameView.frame = CGRectMake(x, y, side, side);
         [self.view addSubview:frameView];
     }
+    // 旋转或 iPad 上重排时取景框跟着走，不能只算一次
+    frameView.frame = CGRectMake(x, y, side, side);
 }
 
 - (void)requestCamera {

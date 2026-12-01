@@ -1,5 +1,6 @@
 #import "LHUI.h"
 #import "LHLinkUI.h"
+#import "LHLinkServer.h"
 #import "LHPanKit.h"
 #import "LHPanCenter.h"
 #import "LHUIDiscover.h"
@@ -48,6 +49,7 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 @property (nonatomic, strong) UILabel *placeholder;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, strong) UIButton *resolveButton;
+@property (nonatomic, strong) UIButton *linkButton;
 @property (nonatomic, strong) UIStackView *recentStack;
 @property (nonatomic, strong) UIView *recentHeader;
 @property (nonatomic, strong) UIView *loadingOverlay;
@@ -135,6 +137,7 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
     [self reloadRecent];
     [self reloadFavorites];
     [self checkClipboard];
+    [self refreshLinkState];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -166,21 +169,32 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
 
 - (void)buildHeader {
     UIButton *link = [UIButton buttonWithType:UIButtonTypeSystem];
-    [link setTitle:@"互联" forState:UIControlStateNormal];
-    [link setImage:[LHTheme symbol:@"antenna.radiowaves.left.and.right" size:13 color:[LHTheme accent]] forState:UIControlStateNormal];
-    [link setTitleColor:[LHTheme accent] forState:UIControlStateNormal];
     link.titleLabel.font = [LHTheme f:12.5 w:UIFontWeightSemibold];
-    link.backgroundColor = [[LHTheme accent] colorWithAlphaComponent:0.10];
     link.layer.cornerRadius = 19;
-    link.tintColor = [LHTheme accent];
     link.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
     link.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
-    link.accessibilityLabel = @"设备互联";
     [link addTarget:self action:@selector(openLinkTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.linkButton = link;
+    [self refreshLinkState];
 
     UIView *head = [LHUIStyle pageHeader:@"分享解析" subtitle:@"粘贴链接、网盘分享或磁力，一键解析" accessoryView:link width:74];
     [self.stack addArrangedSubview:head];
     [self.stack setCustomSpacing:8 afterView:head];
+}
+
+/// 互联开着的时候胶囊变绿，回到首页一眼能看出来服务还在跑
+- (void)refreshLinkState {
+    if (!self.linkButton) return;
+    BOOL on = [LHLinkServer shared].isRunning;
+    UIColor *tint = on ? [UIColor systemGreenColor] : [LHTheme accent];
+    NSString *title = on ? @"互联中" : @"互联";
+    [self.linkButton setTitle:title forState:UIControlStateNormal];
+    [self.linkButton setImage:[LHTheme symbol:@"antenna.radiowaves.left.and.right" size:13 color:tint]
+                     forState:UIControlStateNormal];
+    [self.linkButton setTitleColor:tint forState:UIControlStateNormal];
+    self.linkButton.tintColor = tint;
+    self.linkButton.backgroundColor = [tint colorWithAlphaComponent:on ? 0.15 : 0.10];
+    self.linkButton.accessibilityLabel = on ? @"设备互联已开启" : @"设备互联";
 }
 
 - (void)buildClipboardBanner {
