@@ -46,6 +46,31 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     return l;
 }
 
+/// 仓库头像：内存缓存 + 后台下载，失败就留一个占位图标
+static NSCache *LHDiscoverAvatarCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 160; });
+    return cache;
+}
+
+static void LHDiscoverLoadAvatar(NSString *url, UIImageView *iv) {
+    UIImage *placeholder = [LHTheme symbol:@"person.crop.circle.fill" size:24 color:[LHTheme textFaint]];
+    if (url.length == 0) { iv.image = placeholder; return; }
+    UIImage *hit = [LHDiscoverAvatarCache() objectForKey:url];
+    if (hit) { iv.image = hit; return; }
+    iv.image = placeholder;
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u) return;
+    [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+        if (!data.length) return;
+        UIImage *img = [UIImage imageWithData:data];
+        if (!img) return;
+        [LHDiscoverAvatarCache() setObject:img forKey:url];
+        dispatch_async(dispatch_get_main_queue(), ^{ iv.image = img; });
+    }] resume];
+}
+
 #pragma mark - 网盘结果卡片
 
 @interface LHPanResultCell : UITableViewCell
@@ -135,6 +160,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 @interface LHRepoCell : UITableViewCell
 
 @property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIImageView *avatar;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *descLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
@@ -154,6 +180,13 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 
         _card = LHDiscoverCard();
         [self.contentView addSubview:_card];
+
+        _avatar = [[UIImageView alloc] init];
+        _avatar.contentMode = UIViewContentModeScaleAspectFill;
+        _avatar.layer.cornerRadius = 17;
+        _avatar.clipsToBounds = YES;
+        _avatar.backgroundColor = [LHTheme fill];
+        [_card addSubview:_avatar];
 
         _nameLabel = LHDiscoverLabel(@"", 14, UIFontWeightSemibold, [LHTheme text]);
         _nameLabel.numberOfLines = 1;
@@ -194,6 +227,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     if (repo.updatedText.length) [bits addObject:[@"更新 " stringByAppendingString:repo.updatedText]];
     if (repo.archived) [bits addObject:@"已归档"];
     self.metaLabel.text = [bits componentsJoinedByString:@"  ·  "];
+    LHDiscoverLoadAvatar(repo.avatar, self.avatar);
     [self setNeedsLayout];
 }
 
@@ -209,9 +243,12 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     self.card.frame = CGRectMake(14, 5, w - 28, h - 10);
     CGFloat cw = self.card.bounds.size.width, ch = self.card.bounds.size.height;
     self.chevron.frame = CGRectMake(cw - 18, (ch - 12) / 2, 7, 12);
-    self.nameLabel.frame = CGRectMake(14, 11, cw - 14 - 26, 19);
-    self.descLabel.frame = CGRectMake(14, 33, cw - 28, 32);
-    self.metaLabel.frame = CGRectMake(14, ch - 27, cw - 28, 16);
+    self.avatar.frame = CGRectMake(13, 13, 34, 34);
+    CGFloat x = 59;
+    CGFloat tw = MAX(0, cw - x - 28);
+    self.nameLabel.frame = CGRectMake(x, 11, tw, 20);
+    self.descLabel.frame = CGRectMake(x, 33, tw, 30);
+    self.metaLabel.frame = CGRectMake(x, ch - 25, tw, 15);
 }
 
 @end
@@ -231,6 +268,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIView *head;
+@property (nonatomic, strong) UIView *banner;
 @property (nonatomic, strong) LHTrendingView *trending;
 
 @property (nonatomic, strong) NSArray<LHSearchLink *> *panAll;
@@ -285,14 +323,14 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     // 搜索框
     UIView *box = [UIView new];
     box.backgroundColor = [LHTheme fill];
-    box.layer.cornerRadius = 13;
+    box.layer.cornerRadius = 23;
     box.layer.cornerCurve = kCACornerCurveContinuous;
     box.layer.borderWidth = 0.5;
     box.layer.borderColor = [[LHTheme line] CGColor];
     [self.view addSubview:box];
 
     UIImageView *icon = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"magnifyingglass" size:15 color:[LHTheme textFaint]]];
-    icon.frame = CGRectMake(12, 13, 17, 17);
+    icon.frame = CGRectMake(14, 14, 17, 17);
     [box addSubview:icon];
 
     self.field = [[UITextField alloc] initWithFrame:CGRectMake(35, 6, 0, 32)];
@@ -311,9 +349,9 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     self.searchButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.searchButton setTitle:@"搜索" forState:UIControlStateNormal];
     self.searchButton.titleLabel.font = [LHTheme f:13 w:UIFontWeightSemibold];
-    [self.searchButton setTitleColor:[LHTheme accent] forState:UIControlStateNormal];
-    self.searchButton.backgroundColor = [[LHTheme accent] colorWithAlphaComponent:0.12];
-    self.searchButton.layer.cornerRadius = 9;
+    [self.searchButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.searchButton.backgroundColor = [LHTheme accent];
+    self.searchButton.layer.cornerRadius = 18;
     self.searchButton.layer.cornerCurve = kCACornerCurveContinuous;
     [self.searchButton addTarget:self action:@selector(runSearch) forControlEvents:UIControlEventTouchUpInside];
     [box addSubview:self.searchButton];
@@ -329,6 +367,28 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     self.gitSegment = [self segmentButton:@"GitHub 项目" tag:1];
     [self.segmentBox addSubview:self.panSegment];
     [self.segmentBox addSubview:self.gitSegment];
+
+    // 提示条：索引是第三方的，先把话说清楚（参考项目的同位置提示）
+    self.banner = [UIView new];
+    self.banner.backgroundColor = [LHTheme fill];
+    self.banner.layer.cornerRadius = 12;
+    self.banner.layer.cornerCurve = kCACornerCurveContinuous;
+    [self.view addSubview:self.banner];
+
+    UIImageView *bIcon = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"info.circle" size:14 color:[LHTheme accent]]];
+    bIcon.tag = 200;
+    [self.banner addSubview:bIcon];
+
+    UILabel *bText = LHDiscoverLabel(@"聚合公开索引，需自行辨别资源安全", 11.5, UIFontWeightRegular, [LHTheme textDim]);
+    bText.numberOfLines = 1;
+    bText.tag = 201;
+    [self.banner addSubview:bText];
+
+    UIImageView *bChev = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"chevron.right" size:9 color:[LHTheme textFaint]]];
+    bChev.tag = 202;
+    [self.banner addSubview:bChev];
+
+    [self.banner addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bannerTapped)]];
 
     // 筛选 / 排序 chips
     self.chips = [UIScrollView new];
@@ -424,6 +484,14 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     ]];
 }
 
+- (void)bannerTapped {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"关于这些资源"
+        message:@"列表来自公开的第三方索引站，App 只做聚合展示，不存储也不分发文件。\n\n下载前请自行确认资源来源与授权；分享链接可能随时失效。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 - (void)updateSegmentAppearance {
     UIColor *on = [LHTheme accent];
     UIColor *off = [LHTheme textDim];
@@ -448,11 +516,19 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     }
 
     UIView *box = self.field.superview;
-    box.frame = CGRectMake(colX, top, colW, 44);
-    self.field.frame = CGRectMake(35, 6, box.bounds.size.width - 35 - 66, 32);
-    self.searchButton.frame = CGRectMake(box.bounds.size.width - 60, 8, 52, 28);
+    box.frame = CGRectMake(colX, top, colW, 46);
+    self.field.frame = CGRectMake(38, 7, box.bounds.size.width - 38 - 76, 32);
+    self.searchButton.frame = CGRectMake(box.bounds.size.width - 70, 5, 62, 36);
 
-    self.segmentBox.frame = CGRectMake(colX, CGRectGetMaxY(box.frame) + 10, colW, 34);
+    self.banner.frame = CGRectMake(colX, CGRectGetMaxY(box.frame) + 10, colW, 36);
+    UIImageView *bIcon = (UIImageView *)[self.banner viewWithTag:200];
+    UILabel *bText = (UILabel *)[self.banner viewWithTag:201];
+    UIImageView *bChev = (UIImageView *)[self.banner viewWithTag:202];
+    bIcon.frame = CGRectMake(12, 11, 14, 14);
+    bText.frame = CGRectMake(33, 0, colW - 33 - 26, 36);
+    bChev.frame = CGRectMake(colW - 17, 13.5, 6, 10);
+
+    self.segmentBox.frame = CGRectMake(colX, CGRectGetMaxY(self.banner.frame) + 10, colW, 34);
     CGFloat sw = (self.segmentBox.bounds.size.width - 8) / 2;
     self.panSegment.frame = CGRectMake(4, 4, sw, 26);
     self.gitSegment.frame = CGRectMake(4 + sw, 4, sw, 26);
@@ -846,7 +922,34 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
         done(YES);
     }];
     web.backgroundColor = [LHTheme hex:0x5B6472];
-    return [UISwipeActionsConfiguration configurationWithActions:@[copy, web]];
+    UIContextualAction *fav = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+                                                                     title:@"收藏"
+                                                                   handler:^(UIContextualAction *action, UIView *source, void (^done)(BOOL)) {
+        NSString *share = [item shareURLWithPassword];
+        LHPanProvider *provider = [LHPanKit providerForURL:share];
+        if (!provider) {
+            [LHTools toast:@"这个分享暂不支持收藏"];
+            done(NO);
+            return;
+        }
+        [LHTools toast:@"正在收藏…"];
+        [provider openShare:share completion:^(LHPanSession *session, NSString *error) {
+            if (!session) {
+                [LHTools toast:error.length ? error : @"收藏失败"];
+                done(NO);
+                return;
+            }
+            [[LHPanBookmarks shared] addWithSession:session
+                                          folderId:session.rootId
+                                              path:@""
+                                             title:session.title
+                                        subscribed:NO];
+            [LHTools toast:@"已收藏 · 在「网盘」→ 收藏里查看"];
+            done(YES);
+        }];
+    }];
+    fav.backgroundColor = [LHTheme hex:0xE0A32E];
+    return [UISwipeActionsConfiguration configurationWithActions:@[copy, fav, web]];
 }
 
 #pragma mark 打开结果
@@ -992,7 +1095,9 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
         self.starred = target;
         [self updateStarButton];
         [LHTools haptic];
-        [LHTools toast:target ? @"已加入 Star" : @"已取消 Star"];
+        // 网盘页的「订阅」就是 GitHub 星标，星标一变就让它重新拉一次
+        [[NSNotificationCenter defaultCenter] postNotificationName:LHPanBookmarksDidChangeNotification object:nil];
+        [LHTools toast:target ? @"已 Star · 已收进「网盘」的订阅" : @"已取消 Star"];
     }];
 }
 
@@ -1064,29 +1169,82 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
         [v removeFromSuperview];
     }
 
-    // 头部
+    // 头部：按 GitHub 仓库页的读法——头像、owner/repo、Public、简介、三项计数
     UIView *head = [self cardWithColor:[LHTheme glassSurface]];
-    UILabel *name = LHDiscoverLabel(self.repo.fullName, 16, UIFontWeightBold, [LHTheme text]);
+
+    UIImageView *avatar = [[UIImageView alloc] init];
+    avatar.translatesAutoresizingMaskIntoConstraints = NO;
+    avatar.contentMode = UIViewContentModeScaleAspectFill;
+    avatar.layer.cornerRadius = 12;
+    avatar.layer.cornerCurve = kCACornerCurveContinuous;
+    avatar.clipsToBounds = YES;
+    avatar.backgroundColor = [LHTheme fill];
+    LHDiscoverLoadAvatar(self.repo.avatar, avatar);
+    [head addSubview:avatar];
+
+    NSMutableAttributedString *repoTitle = [[NSMutableAttributedString alloc] init];
+    if (self.repo.owner.length) {
+        [repoTitle appendAttributedString:[[NSAttributedString alloc] initWithString:[self.repo.owner stringByAppendingString:@" / "]
+            attributes:@{NSForegroundColorAttributeName: [LHTheme textDim],
+                         NSFontAttributeName: [LHTheme f:14 w:UIFontWeightRegular]}]];
+    }
+    [repoTitle appendAttributedString:[[NSAttributedString alloc] initWithString:self.repo.name.length ? self.repo.name : self.repo.fullName
+        attributes:@{NSForegroundColorAttributeName: [LHTheme text],
+                     NSFontAttributeName: [LHTheme f:16 w:UIFontWeightBold]}]];
+    UILabel *name = LHDiscoverLabel(@"", 16, UIFontWeightBold, [LHTheme text]);
     name.numberOfLines = 2;
+    name.attributedText = repoTitle;
     name.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *nameRow = [self copyableNameRow:name];
-    UILabel *desc = LHDiscoverLabel(self.repo.summary.length ? self.repo.summary : @"（作者没有写简介）",
+
+    UILabel *pub = LHDiscoverLabel(@"Public", 9.5, UIFontWeightSemibold, [LHTheme textDim]);
+    pub.textAlignment = NSTextAlignmentCenter;
+    pub.layer.cornerRadius = 8;
+    pub.layer.cornerCurve = kCACornerCurveContinuous;
+    pub.layer.borderWidth = 0.5;
+    pub.layer.borderColor = [[LHTheme line] CGColor];
+    pub.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *titleRow = [UIView new];
+    titleRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [titleRow addSubview:nameRow];
+    [titleRow addSubview:pub];
+    [NSLayoutConstraint activateConstraints:@[
+        [nameRow.leadingAnchor constraintEqualToAnchor:titleRow.leadingAnchor],
+        [nameRow.topAnchor constraintEqualToAnchor:titleRow.topAnchor],
+        [nameRow.bottomAnchor constraintEqualToAnchor:titleRow.bottomAnchor],
+        [nameRow.trailingAnchor constraintLessThanOrEqualToAnchor:pub.leadingAnchor constant:-8],
+        [pub.trailingAnchor constraintEqualToAnchor:titleRow.trailingAnchor],
+        [pub.topAnchor constraintEqualToAnchor:titleRow.topAnchor constant:2],
+        [pub.widthAnchor constraintEqualToConstant:48],
+        [pub.heightAnchor constraintEqualToConstant:18]
+    ]];
+
+    UILabel *desc = LHDiscoverLabel(self.repo.summary.length ? self.repo.summary : @"作者没有写简介",
                                     12.5, UIFontWeightRegular, [LHTheme textDim]);
-    UILabel *meta = LHDiscoverLabel([self metaText], 11, UIFontWeightRegular, [LHTheme textFaint]);
-    meta.numberOfLines = 0;
+    desc.numberOfLines = 0;
+
+    UILabel *stats = LHDiscoverLabel([self statsText], 11, UIFontWeightRegular, [LHTheme textDim]);
+    stats.numberOfLines = 0;
     UILabel *owner = LHDiscoverLabel([NSString stringWithFormat:@"@%@%@", self.repo.owner,
                                       self.repo.license.length ? [NSString stringWithFormat:@"   ·   %@ License", self.repo.license] : @""],
                                      11, UIFontWeightMedium, [LHTheme textFaint]);
-    UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, owner, desc, meta]];
-    inner.axis = UILayoutConstraintAxisVertical;
-    inner.spacing = 7;
-    inner.translatesAutoresizingMaskIntoConstraints = NO;
-    [head addSubview:inner];
+
+    UIStackView *textCol = [[UIStackView alloc] initWithArrangedSubviews:@[titleRow, desc, stats, owner]];
+    textCol.axis = UILayoutConstraintAxisVertical;
+    textCol.spacing = 7;
+    textCol.translatesAutoresizingMaskIntoConstraints = NO;
+    [head addSubview:textCol];
+
     [NSLayoutConstraint activateConstraints:@[
-        [inner.topAnchor constraintEqualToAnchor:head.topAnchor constant:15],
-        [inner.leadingAnchor constraintEqualToAnchor:head.leadingAnchor constant:15],
-        [inner.trailingAnchor constraintEqualToAnchor:head.trailingAnchor constant:-15],
-        [inner.bottomAnchor constraintEqualToAnchor:head.bottomAnchor constant:-15]
+        [avatar.leadingAnchor constraintEqualToAnchor:head.leadingAnchor constant:14],
+        [avatar.topAnchor constraintEqualToAnchor:head.topAnchor constant:14],
+        [avatar.widthAnchor constraintEqualToConstant:44],
+        [avatar.heightAnchor constraintEqualToConstant:44],
+        [textCol.topAnchor constraintEqualToAnchor:head.topAnchor constant:14],
+        [textCol.leadingAnchor constraintEqualToAnchor:avatar.trailingAnchor constant:12],
+        [textCol.trailingAnchor constraintEqualToAnchor:head.trailingAnchor constant:-14],
+        [textCol.bottomAnchor constraintEqualToAnchor:head.bottomAnchor constant:-15]
     ]];
     [self.stack addArrangedSubview:head];
 
@@ -1223,6 +1381,21 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     UILabel *foot = LHDiscoverLabel(@"内容来自 GitHub 公开接口 · 下载走本机多线程引擎", 10, UIFontWeightRegular, [LHTheme textFaint]);
     foot.textAlignment = NSTextAlignmentCenter;
     [self.stack addArrangedSubview:foot];
+}
+
+- (NSString *)statsText {
+    NSMutableArray *bits = [NSMutableArray array];
+    [bits addObject:[NSString stringWithFormat:@"★  %@", [self countText:self.repo.stars]]];
+    [bits addObject:[NSString stringWithFormat:@"⑂  %@", [self countText:self.repo.forks]]];
+    [bits addObject:[NSString stringWithFormat:@"◉  %@", [self countText:self.repo.issues]]];
+    if (self.repo.language.length) [bits addObject:self.repo.language];
+    return [bits componentsJoinedByString:@"      "];
+}
+
+- (NSString *)countText:(NSInteger)n {
+    if (n >= 10000) return [NSString stringWithFormat:@"%.1f 万", n / 10000.0];
+    if (n >= 1000) return [NSString stringWithFormat:@"%.1fk", n / 1000.0];
+    return [NSString stringWithFormat:@"%ld", (long)n];
 }
 
 - (NSString *)metaText {

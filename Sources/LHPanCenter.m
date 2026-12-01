@@ -120,9 +120,9 @@ static NSString *LHMaskToken(NSString *token) {
 }
 
 - (NSArray<LHPanBookmark *> *)favorites {
-    NSMutableArray *r = [NSMutableArray array];
-    for (LHPanBookmark *b in self.items) if (!b.subscribed) [r addObject:b];
-    return r;
+    // 收藏栏放全部网盘入口：订阅更新只是给某一条加了「看新文件」的属性，
+    // 不能因为改成订阅就从收藏里消失
+    return self.items;
 }
 
 - (NSArray<LHPanBookmark *> *)subscriptions {
@@ -544,6 +544,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 @interface LHPanAccountPanel : UIView
 @property (nonatomic, copy) void (^onTap)(NSString *providerId);
 @property (nonatomic, copy) void (^onInfo)(void);
+@property (nonatomic, assign) NSInteger starCount;   // 订阅栏的 GitHub 星标数
 - (instancetype)initWithProfiles:(NSArray<NSDictionary *> *)profiles;
 - (CGFloat)heightForWidth:(CGFloat)width;
 - (void)refresh;
@@ -610,7 +611,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
         _statsCard.layer.borderColor = [[LHTheme line] CGColor];
         [self addSubview:_statsCard];
 
-        NSArray *captions = @[@"已登录", @"收藏的分享", @"订阅更新"];
+        NSArray *captions = @[@"已登录", @"收藏的分享", @"星标仓库"];
         for (NSInteger i = 0; i < 3; i++) {
             UILabel *v = [LHTheme label:@"0" font:[LHTheme f:19 w:UIFontWeightBold] color:[LHTheme text]];
             v.textAlignment = NSTextAlignmentCenter;
@@ -682,7 +683,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 
     _loggedValue.text = [NSString stringWithFormat:@"%ld / %ld", (long)in, (long)_profiles.count];
     _favValue.text = [NSString stringWithFormat:@"%ld", (long)[LHPanBookmarks shared].favorites.count];
-    _subValue.text = [NSString stringWithFormat:@"%ld", (long)[LHPanBookmarks shared].subscriptions.count];
+    _subValue.text = [NSString stringWithFormat:@"%ld", (long)_starCount];
     _coreCount.text = [NSString stringWithFormat:@"%lu 个", (unsigned long)_coreProfiles.count];
     _moreCount.text = [NSString stringWithFormat:@"%lu 个", (unsigned long)_moreProfiles.count];
 
@@ -899,6 +900,144 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 
 @end
 
+#pragma mark - 星标仓库单元格
+
+@interface LHStarRepoCell : UITableViewCell
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIImageView *avatar;
+@property (nonatomic, strong) UILabel *name;
+@property (nonatomic, strong) UILabel *desc;
+@property (nonatomic, strong) UILabel *meta;
+@property (nonatomic, strong) UIImageView *chevron;
+- (void)configure:(LHGithubRepo *)repo;
+@end
+
+static NSCache *LHStarAvatarCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 160; });
+    return cache;
+}
+
+static void LHStarLoadAvatar(NSString *url, UIImageView *iv) {
+    UIImage *placeholder = [LHTheme symbol:@"person.crop.circle.fill" size:24 color:[LHTheme textFaint]];
+    if (url.length == 0) { iv.image = placeholder; return; }
+    UIImage *hit = [LHStarAvatarCache() objectForKey:url];
+    if (hit) { iv.image = hit; return; }
+    iv.image = placeholder;
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u) return;
+    [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+        if (!data.length) return;
+        UIImage *img = [UIImage imageWithData:data];
+        if (!img) return;
+        [LHStarAvatarCache() setObject:img forKey:url];
+        dispatch_async(dispatch_get_main_queue(), ^{ iv.image = img; });
+    }] resume];
+}
+
+static NSString *LHStarCount(NSInteger n) {
+    if (n >= 10000) return [NSString stringWithFormat:@"%.1f 万", n / 10000.0];
+    if (n >= 1000) return [NSString stringWithFormat:@"%.1fk", n / 1000.0];
+    return [NSString stringWithFormat:@"%ld", (long)n];
+}
+
+@implementation LHStarRepoCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        _card = [LHTheme glassCell];
+        _card.layer.cornerRadius = 16;
+        _card.layer.cornerCurve = kCACornerCurveContinuous;
+        _card.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:_card];
+
+        _avatar = [[UIImageView alloc] init];
+        _avatar.contentMode = UIViewContentModeScaleAspectFill;
+        _avatar.layer.cornerRadius = 17;
+        _avatar.clipsToBounds = YES;
+        _avatar.backgroundColor = [LHTheme fill];
+        _avatar.translatesAutoresizingMaskIntoConstraints = NO;
+        [_card addSubview:_avatar];
+
+        _name = [LHTheme label:@"" font:[LHTheme f:13.5 w:UIFontWeightSemibold] color:[LHTheme text]];
+        _name.translatesAutoresizingMaskIntoConstraints = NO;
+        _name.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [_card addSubview:_name];
+
+        _desc = [LHTheme label:@"" font:[LHTheme f:11 w:UIFontWeightRegular] color:[LHTheme textDim]];
+        _desc.numberOfLines = 2;
+        _desc.translatesAutoresizingMaskIntoConstraints = NO;
+        [_card addSubview:_desc];
+
+        _meta = [LHTheme label:@"" font:[LHTheme f:10 w:UIFontWeightRegular] color:[LHTheme textFaint]];
+        _meta.translatesAutoresizingMaskIntoConstraints = NO;
+        [_card addSubview:_meta];
+
+        _chevron = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"chevron.right" size:11 color:[LHTheme textFaint]]];
+        _chevron.translatesAutoresizingMaskIntoConstraints = NO;
+        [_card addSubview:_chevron];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:18],
+            [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-18],
+            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:4],
+            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-4],
+
+            [_avatar.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:13],
+            [_avatar.topAnchor constraintEqualToAnchor:_card.topAnchor constant:14],
+            [_avatar.widthAnchor constraintEqualToConstant:34],
+            [_avatar.heightAnchor constraintEqualToConstant:34],
+
+            [_name.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:11],
+            [_name.topAnchor constraintEqualToAnchor:_card.topAnchor constant:12],
+            [_name.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-28],
+
+            [_desc.leadingAnchor constraintEqualToAnchor:_name.leadingAnchor],
+            [_desc.topAnchor constraintEqualToAnchor:_name.bottomAnchor constant:2],
+            [_desc.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-28],
+
+            [_meta.leadingAnchor constraintEqualToAnchor:_name.leadingAnchor],
+            [_meta.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-11],
+            [_meta.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-28],
+
+            [_chevron.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-13],
+            [_chevron.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
+            [_chevron.widthAnchor constraintEqualToConstant:9],
+            [_chevron.heightAnchor constraintEqualToConstant:13]
+        ]];
+    }
+    return self;
+}
+
+- (void)configure:(LHGithubRepo *)repo {
+    NSMutableAttributedString *title = [[NSMutableAttributedString alloc] init];
+    if (repo.owner.length) {
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:[repo.owner stringByAppendingString:@" / "]
+            attributes:@{NSForegroundColorAttributeName: [LHTheme textDim],
+                         NSFontAttributeName: [LHTheme f:12.5 w:UIFontWeightRegular]}]];
+    }
+    [title appendAttributedString:[[NSAttributedString alloc] initWithString:repo.name.length ? repo.name : repo.fullName
+        attributes:@{NSForegroundColorAttributeName: [LHTheme accent],
+                     NSFontAttributeName: [LHTheme f:13.5 w:UIFontWeightSemibold]}]];
+    _name.attributedText = title;
+
+    _desc.text = repo.summary.length ? repo.summary : @"作者没有写简介";
+
+    NSMutableArray *bits = [NSMutableArray array];
+    if (repo.language.length) [bits addObject:repo.language];
+    [bits addObject:[NSString stringWithFormat:@"★ %@", LHStarCount(repo.stars)]];
+    if (repo.updatedText.length) [bits addObject:[@"更新 " stringByAppendingString:repo.updatedText]];
+    _meta.text = [bits componentsJoinedByString:@"   ·   "];
+
+    LHStarLoadAvatar(repo.avatar, _avatar);
+}
+
+@end
+
 #pragma mark - 收藏 / 订阅切换头
 
 @interface LHPanSegmentHeader : UIView
@@ -998,6 +1137,9 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) LHPanAccountPanel *head;
 @property (nonatomic, strong) NSArray<LHPanBookmark *> *rows;
+@property (nonatomic, strong) NSArray<LHGithubRepo *> *stars;   // 订阅：GitHub 星标仓库
+@property (nonatomic, copy) NSString *starsError;
+@property (nonatomic, assign) BOOL loadingStars;
 @property (nonatomic, assign) NSInteger mode;         // 0 收藏 / 1 订阅
 @property (nonatomic, assign) BOOL checking;
 @property (nonatomic, assign) BOOL githubChecked;
@@ -1064,7 +1206,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     // 根页用自绘页头；从「我的」推入时保留导航栏，方便返回
     BOOL isRoot = (self.navigationController.viewControllers.firstObject == self);
     [self.navigationController setNavigationBarHidden:isRoot animated:NO];
-    [self.head refresh];
+    [self refreshHead];
     [self reloadRows];
 
     // 首次进页面时补一次 GitHub 账号名；内置令牌已经有账号名就不再请求
@@ -1072,7 +1214,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
         self.githubChecked = YES;
         __weak typeof(self) weakSelf = self;
         [LHSearchKit fetchGithubUserWithToken:nil completion:^(NSString *login, NSString *name, NSString *avatar, NSString *error) {
-            if (login.length) [weakSelf.head refresh];
+            if (login.length) [weakSelf refreshHead];
         }];
     }
 }
@@ -1117,14 +1259,28 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     [self.view setNeedsLayout];
 }
 
+- (void)refreshHead {
+    self.head.starCount = (NSInteger)self.stars.count;
+    [self.head refresh];
+}
+
 - (void)reloadRows {
-    self.rows = self.mode == 0 ? [LHPanBookmarks shared].favorites : [LHPanBookmarks shared].subscriptions;
+    if (self.mode == 0) {
+        self.rows = [LHPanBookmarks shared].favorites;
+        [self.table reloadData];
+        return;
+    }
     [self.table reloadData];
+    if (!self.stars && !self.loadingStars) [self loadStars];
 }
 
 - (void)bookmarksChanged {
-    [self reloadRows];
-    [self.head refresh];
+    if (self.mode == 1) {
+        [self loadStars];
+    } else {
+        [self reloadRows];
+    }
+    [self refreshHead];
 }
 
 #pragma mark 账号
@@ -1160,7 +1316,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
               destructive:YES
                 completion:^{
             [LHPanKit clearCredentialForProvider:pid];
-            [weakSelf.head refresh];
+            [weakSelf refreshHead];
             [LHTools toast:@"已退出登录"];
         }];
     }]];
@@ -1201,7 +1357,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
         [sheet addAction:[UIAlertAction actionWithTitle:@"更新账号信息" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [LHTools toast:@"正在读取 GitHub 账号…"];
             [LHSearchKit fetchGithubUserWithToken:nil completion:^(NSString *login, NSString *name, NSString *avatar, NSString *error) {
-                [weakSelf.head refresh];
+                [weakSelf refreshHead];
                 [LHTools toast:error.length ? error : [NSString stringWithFormat:@"已登录 · @%@", login]];
             }];
         }]];
@@ -1215,7 +1371,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
                   destructive:YES
                     completion:^{
                 [LHPanKit clearCredentialForProvider:@"github"];
-                [weakSelf.head refresh];
+                [weakSelf refreshHead];
                 [LHTools toast:@"已退出 GitHub"];
             }];
         }]];
@@ -1261,7 +1417,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
             [LHStore shared].githubToken = token;
             [LHStore shared].githubLogin = login;
             [[LHStore shared] save];
-            [self.head refresh];
+            [self refreshHead];
             [LHTools toast:[NSString stringWithFormat:@"已登录 · @%@", login]];
         }];
     }];
@@ -1272,7 +1428,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     vc.modalPresentationStyle = UIModalPresentationFullScreen;
     __weak typeof(self) weakSelf = self;
     vc.onFinished = ^(BOOL ok, NSString *nickname) {
-        [weakSelf.head refresh];
+        [weakSelf refreshHead];
         if (!ok) return;
         [LHTools toast:nickname.length ? [NSString stringWithFormat:@"已登录 · %@", nickname] : @"登录成功"];
     };
@@ -1298,7 +1454,7 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
         } else {
             [LHPanKit clearCredentialForProvider:pid];
         }
-        [weakSelf.head refresh];
+        [weakSelf refreshHead];
         [LHTools toast:trimmed.length ? @"已保存" : @"已清除"];
     }];
 }
@@ -1306,39 +1462,33 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 #pragma mark 订阅检查
 
 - (void)pulled {
-    if (self.mode == 1) {
-        [self checkSubscriptions];
-    } else {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self.table.refreshControl endRefreshing];
-            [self reloadRows];
-        });
-    }
+    [self checkSubscriptions];
 }
 
 - (void)checkSubscriptions {
     if (self.checking) return;
-    if (self.mode == 0) {
+    if (self.mode == 1) {
+        [self reloadStars];
+        return;
+    }
+
+    [self reloadRows];
+    [self refreshHead];
+    if ([LHPanBookmarks shared].subscriptions.count == 0) {
         [self.table.refreshControl endRefreshing];
-        [self reloadRows];
-        [self.head refresh];
         [LHTools toast:@"收藏列表已刷新"];
         return;
     }
-    if ([LHPanBookmarks shared].subscriptions.count == 0) {
-        [self.table.refreshControl endRefreshing];
-        [LHTools toast:@"先订阅一个网盘文件夹"];
-        return;
-    }
+
+    // 收藏里也可能有「订阅更新」的文件夹，顺手把新增文件数刷出来
     self.checking = YES;
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
-
     __weak typeof(self) weakSelf = self;
     [[LHPanBookmarks shared] refreshSubscriptionsWithProgress:^(NSInteger done, NSInteger total, NSInteger added) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         [self reloadRows];
-        if (done == 1) [LHTools toast:@"正在检查订阅…"];
+        if (done == 1) [LHTools toast:@"正在检查更新…"];
     } completion:^(NSString *summary) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
@@ -1350,18 +1500,65 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
     }];
 }
 
+#pragma mark 订阅：GitHub 星标
+
+- (void)reloadStars {
+    self.stars = nil;
+    [self loadStars];
+}
+
+- (void)loadStars {
+    if (self.loadingStars) return;
+    if (![LHSearchKit hasGithubToken]) {
+        self.stars = @[];
+        self.starsError = @"还没有登录 GitHub。点上面的 GitHub 卡片填访问令牌，之后在仓库页点 Star 就会出现在这里。";
+        self.checking = NO;
+        [self.table.refreshControl endRefreshing];
+        [self.table reloadData];
+        [self refreshHead];
+        return;
+    }
+
+    self.loadingStars = YES;
+    self.checking = YES;
+    [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+
+    __weak typeof(self) weakSelf = self;
+    [LHSearchKit ghStarredRepos:1 completion:^(NSArray<LHGithubRepo *> *repos, BOOL hasMore, NSString *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.loadingStars = NO;
+        self.checking = NO;
+        [self.table.refreshControl endRefreshing];
+        if (error.length && repos.count == 0) {
+            self.starsError = error;
+        } else {
+            self.stars = repos ?: @[];
+            self.starsError = nil;
+        }
+        [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+        [self refreshHead];
+        if (error.length && repos.count == 0) [LHTools toast:error];
+    }];
+}
+
 #pragma mark 表格
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
 
+- (NSInteger)rowCount {
+    return self.mode == 1 ? (NSInteger)self.stars.count : (NSInteger)self.rows.count;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.rows.count ? self.rows.count : 1;
+    NSInteger n = [self rowCount];
+    return n ? n : 1;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     LHPanSegmentHeader *h = [[LHPanSegmentHeader alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 56)];
     [h configureFavorites:[LHPanBookmarks shared].favorites.count
-            subscriptions:[LHPanBookmarks shared].subscriptions.count
+            subscriptions:self.stars.count
                      mode:self.mode
                  checking:self.checking];
     __weak typeof(self) weakSelf = self;
@@ -1375,10 +1572,10 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (self.rows.count == 0) return nil;
+    if ([self rowCount] == 0) return nil;
     return self.mode == 1
-        ? @"点右上角刷新或下拉，重新列一遍目录，把新增文件数标在行尾；进入一次就清零。订阅快照只存本机。"
-        : @"收藏只保存入口，不检查更新。在分享目录页点右上角星标即可收藏或改成订阅。";
+        ? @"Star 同步自你的 GitHub 账号 · 左滑取消 · 下拉重新拉取"
+        : @"收藏只保存网盘分享的入口；点右上角刷新会顺手检查订阅更新，新增文件标 +N。";
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
@@ -1390,32 +1587,52 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return self.rows.count ? 78 : 260;
+    if ([self rowCount] == 0) return 300;
+    return self.mode == 1 ? 92 : 78;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.rows.count == 0) {
-        static NSString *eid = @"empty";
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:eid];
-        if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:eid];
-            cell.backgroundColor = UIColor.clearColor;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UIView *box = [LHUIStyle emptyState:@"star"
-                                          title:self.mode == 1 ? @"还没有订阅的文件夹" : @"还没有收藏的文件夹"
-                                       subtitle:self.mode == 1
-                        ? @"打开任意网盘分享，进入想追更的文件夹，点右上角星标选「订阅更新」"
-                        : @"打开任意网盘分享，进入文件夹后点右上角星标，就能在这里一键回来"];
-            box.tag = 701;
-            box.translatesAutoresizingMaskIntoConstraints = NO;
-            [cell.contentView addSubview:box];
-            [NSLayoutConstraint activateConstraints:@[
-                [box.centerXAnchor constraintEqualToAnchor:cell.contentView.centerXAnchor],
-                [box.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor constant:-10],
-                [box.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:24],
-                [box.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-24]
-            ]];
+    if ([self rowCount] == 0) {
+        BOOL github = self.mode == 1;
+        // 空态文案随登录态、错误变化，不做复用，省得拿到上一次的说明
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.backgroundColor = UIColor.clearColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        NSString *title = github ? @"还没有 Star 的仓库" : @"还没有收藏的文件夹";
+        NSString *subtitle;
+        if (github) {
+            if (self.starsError.length) {
+                title = @"Star 列表没有读出来";
+                subtitle = self.starsError;
+            } else if (self.loadingStars) {
+                title = @"正在同步 Star";
+                subtitle = @"稍等，正在读取你 Star 的仓库";
+            } else {
+                subtitle = @"在 GitHub 仓库页点右上角 Star，就会收进这里；下拉可以重新同步";
+            }
+        } else {
+            subtitle = @"打开任意网盘分享，进入文件夹后点右上角星标，就能在这里一键回来";
         }
+        UIView *box = [LHUIStyle emptyState:github ? @"star" : @"folder.badge.plus"
+                                      title:title
+                                   subtitle:subtitle];
+        box.tag = 701;
+        box.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:box];
+        [NSLayoutConstraint activateConstraints:@[
+            [box.centerXAnchor constraintEqualToAnchor:cell.contentView.centerXAnchor],
+            [box.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor constant:-10],
+            [box.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:24],
+            [box.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-24]
+        ]];
+        return cell;
+    }
+
+    if (self.mode == 1) {
+        static NSString *sid = @"star";
+        LHStarRepoCell *cell = [tableView dequeueReusableCellWithIdentifier:sid];
+        if (!cell) cell = [[LHStarRepoCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:sid];
+        [cell configure:self.stars[indexPath.row]];
         return cell;
     }
 
@@ -1428,14 +1645,48 @@ static const CGFloat LHPanStatsH = 72;     // 登录统计卡
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (self.rows.count == 0) return;
+    if ([self rowCount] == 0) return;
+    if (self.mode == 1) {
+        if (indexPath.row >= (NSInteger)self.stars.count) return;
+        LHGithubRepoController *vc = [[LHGithubRepoController alloc] initWithRepo:self.stars[indexPath.row]];
+        vc.hidesBottomBarWhenPushed = YES;
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
     [self openBookmark:self.rows[indexPath.row] indexPath:indexPath];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.rows.count == 0) return nil;
-    LHPanBookmark *bm = self.rows[indexPath.row];
+    if ([self rowCount] == 0) return nil;
     __weak typeof(self) weakSelf = self;
+
+    if (self.mode == 1) {
+        LHGithubRepo *repo = self.stars[indexPath.row];
+        UIContextualAction *unstar = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+                                                                             title:@"取消 Star"
+                                                                           handler:^(UIContextualAction *action, UIView *source, void (^done)(BOOL)) {
+            [LHSearchKit ghSetStarred:NO fullName:repo.fullName completion:^(NSString *error) {
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                if (error.length) {
+                    [LHTools toast:error];
+                    done(NO);
+                    return;
+                }
+                NSMutableArray *left = [self.stars mutableCopy];
+                [left removeObject:repo];
+                self.stars = left;
+                [self.table reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationAutomatic];
+                [self refreshHead];
+                [LHTools toast:@"已取消 Star"];
+                done(YES);
+            }];
+        }];
+        unstar.image = [LHTheme symbol:@"star.slash.fill" size:16 color:UIColor.whiteColor];
+        return [UISwipeActionsConfiguration configurationWithActions:@[unstar]];
+    }
+
+    LHPanBookmark *bm = self.rows[indexPath.row];
     UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
                                                                      title:(bm.subscribed ? @"取消订阅" : @"取消收藏")
                                                                    handler:^(UIContextualAction *action, UIView *source, void (^done)(BOOL)) {

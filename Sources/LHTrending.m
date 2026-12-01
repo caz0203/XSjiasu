@@ -6,24 +6,24 @@
 
 #pragma mark - 配色
 
-/// 封面渐变，六组，按卡片序号轮换；深色下也是白字，饱和度压在中段
+/// 封面渐变：低饱和的深色双色，白字压得住；深色模式下也不刺眼
 static NSArray<NSArray<UIColor *> *> *LHTrendGradients(void) {
     static NSArray *list = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         list = @[
-            @[[UIColor colorWithRed:0.16 green:0.34 blue:0.92 alpha:1.0],
-              [UIColor colorWithRed:0.42 green:0.60 blue:1.00 alpha:1.0]],
-            @[[UIColor colorWithRed:0.05 green:0.60 blue:0.45 alpha:1.0],
-              [UIColor colorWithRed:0.29 green:0.82 blue:0.64 alpha:1.0]],
-            @[[UIColor colorWithRed:0.90 green:0.36 blue:0.03 alpha:1.0],
-              [UIColor colorWithRed:1.00 green:0.64 blue:0.28 alpha:1.0]],
-            @[[UIColor colorWithRed:0.62 green:0.18 blue:0.76 alpha:1.0],
-              [UIColor colorWithRed:0.85 green:0.52 blue:0.95 alpha:1.0]],
-            @[[UIColor colorWithRed:0.85 green:0.22 blue:0.44 alpha:1.0],
-              [UIColor colorWithRed:1.00 green:0.58 blue:0.70 alpha:1.0]],
-            @[[UIColor colorWithRed:0.24 green:0.29 blue:0.35 alpha:1.0],
-              [UIColor colorWithRed:0.46 green:0.53 blue:0.60 alpha:1.0]]
+            @[[UIColor colorWithRed:0.11 green:0.29 blue:0.74 alpha:1.0],
+              [UIColor colorWithRed:0.30 green:0.53 blue:0.95 alpha:1.0]],
+            @[[UIColor colorWithRed:0.04 green:0.48 blue:0.38 alpha:1.0],
+              [UIColor colorWithRed:0.16 green:0.71 blue:0.55 alpha:1.0]],
+            @[[UIColor colorWithRed:0.72 green:0.32 blue:0.06 alpha:1.0],
+              [UIColor colorWithRed:0.92 green:0.55 blue:0.22 alpha:1.0]],
+            @[[UIColor colorWithRed:0.44 green:0.16 blue:0.64 alpha:1.0],
+              [UIColor colorWithRed:0.66 green:0.38 blue:0.85 alpha:1.0]],
+            @[[UIColor colorWithRed:0.68 green:0.13 blue:0.32 alpha:1.0],
+              [UIColor colorWithRed:0.90 green:0.36 blue:0.55 alpha:1.0]],
+            @[[UIColor colorWithRed:0.21 green:0.25 blue:0.31 alpha:1.0],
+              [UIColor colorWithRed:0.38 green:0.45 blue:0.53 alpha:1.0]]
         ];
     });
     return list;
@@ -35,15 +35,75 @@ static NSArray<NSString *> *LHPanWordPool(void) {
              @"Kindle 电子书", @"设计素材", @"无损音乐", @"摄影后期"];
 }
 
+/// 按标题猜一个封面用的类别图标，和参考项目一样给占位封面找点辨识度
+static NSString *LHTrendGlyph(NSString *text) {
+    NSString *t = text.lowercaseString ?: @"";
+    NSArray *pairs = @[
+        @[@"电影|影视|剧|4k|1080|动画|动漫|纪录片", @"film"],
+        @[@"书|kindle|pdf|epub|教程|课程|考研|学习|英语", @"book.closed"],
+        @[@"音乐|无损|音频|flac|mp3|歌曲|专辑", @"music.note"],
+        @[@"软件|工具|应用|adobe|office|安装|破解|插件", @"square.grid.2x2"],
+        @[@"素材|设计|摄影|后期|字体|模板|壁纸", @"paintpalette"],
+        @[@"游戏|switch|ps5|steam", @"gamecontroller"]
+    ];
+    for (NSArray *p in pairs) {
+        if ([t rangeOfString:p[0] options:NSRegularExpressionSearch].location != NSNotFound) return p[1];
+    }
+    return @"folder";
+}
+
+static NSCache *LHTrendAvatarCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 120; });
+    return cache;
+}
+
+static void LHTrendLoadAvatar(NSString *url, UIImageView *iv) {
+    if (url.length == 0) {
+        iv.image = [LHTheme symbol:@"person.crop.circle.fill" size:24 color:[LHTheme textFaint]];
+        return;
+    }
+    UIImage *hit = [LHTrendAvatarCache() objectForKey:url];
+    if (hit) { iv.image = hit; return; }
+    iv.image = [LHTheme symbol:@"person.crop.circle.fill" size:24 color:[LHTheme textFaint]];
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u) return;
+    [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+        if (!data.length) return;
+        UIImage *img = [UIImage imageWithData:data];
+        if (!img) return;
+        [LHTrendAvatarCache() setObject:img forKey:url];
+        dispatch_async(dispatch_get_main_queue(), ^{ iv.image = img; });
+    }] resume];
+}
+
+static NSString *LHTrendShortCount(NSInteger n) {
+    if (n >= 10000) return [NSString stringWithFormat:@"%.1f 万", n / 10000.0];
+    if (n >= 1000) return [NSString stringWithFormat:@"%.1fk", n / 1000.0];
+    return [NSString stringWithFormat:@"%ld", (long)n];
+}
+
 #pragma mark - 卡片
 
 @interface LHTrendingCard : UIControl
 @property (nonatomic, strong) CAGradientLayer *gradient;
-@property (nonatomic, strong) UILabel *mark;
+@property (nonatomic, strong) UIView *cover;
+@property (nonatomic, strong) UIView *glowTop;
+@property (nonatomic, strong) UIView *glowBottom;
+@property (nonatomic, strong) UIImageView *glyph;
 @property (nonatomic, strong) UILabel *badge;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subLabel;
+// GitHub 行
+@property (nonatomic, strong) UIView *repoCard;
+@property (nonatomic, strong) UIImageView *avatar;
+@property (nonatomic, strong) UILabel *repoName;
+@property (nonatomic, strong) UILabel *repoDesc;
+@property (nonatomic, strong) UILabel *repoMeta;
+@property (nonatomic, strong) UIImageView *chevron;
 @property (nonatomic, assign) CGFloat coverH;
+@property (nonatomic, assign) BOOL github;
 - (void)applyItem:(LHTrendingItem *)item index:(NSInteger)index;
 @end
 
@@ -55,35 +115,48 @@ static NSArray<NSString *> *LHPanWordPool(void) {
 
     self.backgroundColor = UIColor.clearColor;
 
+    _cover = [UIView new];
+    _cover.clipsToBounds = YES;
+    _cover.layer.cornerRadius = 14;
+    _cover.layer.cornerCurve = kCACornerCurveContinuous;
+    _cover.userInteractionEnabled = NO;
+    [self addSubview:_cover];
+
     _gradient = [CAGradientLayer layer];
     _gradient.startPoint = CGPointMake(0, 0);
     _gradient.endPoint = CGPointMake(1, 1);
-    _gradient.cornerRadius = 12;
-    _gradient.cornerCurve = kCACornerCurveContinuous;
-    [self.layer addSublayer:_gradient];
+    [_cover.layer addSublayer:_gradient];
 
-    _mark = [[UILabel alloc] init];
-    _mark.textAlignment = NSTextAlignmentRight;
-    _mark.textColor = [UIColor colorWithWhite:1 alpha:0.92];
-    _mark.font = [LHTheme f:30 w:UIFontWeightHeavy];
-    _mark.adjustsFontSizeToFitWidth = YES;
-    _mark.minimumScaleFactor = 0.4;
-    [self addSubview:_mark];
+    _glowTop = [UIView new];
+    _glowTop.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+    _glowTop.userInteractionEnabled = NO;
+    [_cover addSubview:_glowTop];
+
+    _glowBottom = [UIView new];
+    _glowBottom.backgroundColor = [UIColor colorWithWhite:0 alpha:0.14];
+    _glowBottom.userInteractionEnabled = NO;
+    [_cover addSubview:_glowBottom];
+
+    _glyph = [[UIImageView alloc] init];
+    _glyph.contentMode = UIViewContentModeScaleAspectFit;
+    _glyph.tintColor = [UIColor colorWithWhite:1 alpha:0.88];
+    _glyph.userInteractionEnabled = NO;
+    [_cover addSubview:_glyph];
 
     _badge = [[UILabel alloc] init];
     _badge.textAlignment = NSTextAlignmentCenter;
-    _badge.textColor = [UIColor colorWithWhite:0.12 alpha:1];
-    _badge.backgroundColor = [UIColor colorWithWhite:1 alpha:0.92];
-    _badge.font = [LHTheme f:8.5 w:UIFontWeightSemibold];
-    _badge.layer.cornerRadius = 6;
+    _badge.textColor = [UIColor colorWithWhite:0.14 alpha:1];
+    _badge.backgroundColor = [UIColor colorWithWhite:1 alpha:0.94];
+    _badge.font = [LHTheme f:9.5 w:UIFontWeightSemibold];
+    _badge.layer.cornerRadius = 5;
     _badge.layer.cornerCurve = kCACornerCurveContinuous;
     _badge.clipsToBounds = YES;
-    [self addSubview:_badge];
+    [_cover addSubview:_badge];
 
     _titleLabel = [[UILabel alloc] init];
     _titleLabel.numberOfLines = 2;
     _titleLabel.textColor = [LHTheme text];
-    _titleLabel.font = [LHTheme f:13 w:UIFontWeightSemibold];
+    _titleLabel.font = [LHTheme f:13.5 w:UIFontWeightSemibold];
     [self addSubview:_titleLabel];
 
     _subLabel = [[UILabel alloc] init];
@@ -92,6 +165,43 @@ static NSArray<NSString *> *LHPanWordPool(void) {
     _subLabel.font = [LHTheme f:10.5 w:UIFontWeightRegular];
     _subLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_subLabel];
+
+    // GitHub 行：头像 + owner/repo + 简介 + 语言/star/fork，按 GitHub 列表的读法排
+    _repoCard = [UIView new];
+    _repoCard.backgroundColor = [LHTheme glassSurface];
+    _repoCard.layer.cornerRadius = 14;
+    _repoCard.layer.cornerCurve = kCACornerCurveContinuous;
+    _repoCard.layer.borderWidth = 0.5;
+    _repoCard.layer.borderColor = [[LHTheme line] CGColor];
+    _repoCard.userInteractionEnabled = NO;
+    [self addSubview:_repoCard];
+
+    _avatar = [[UIImageView alloc] init];
+    _avatar.contentMode = UIViewContentModeScaleAspectFill;
+    _avatar.layer.cornerRadius = 17;
+    _avatar.clipsToBounds = YES;
+    _avatar.backgroundColor = [LHTheme fill];
+    [_repoCard addSubview:_avatar];
+
+    _repoName = [[UILabel alloc] init];
+    _repoName.numberOfLines = 1;
+    _repoName.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [_repoCard addSubview:_repoName];
+
+    _repoDesc = [[UILabel alloc] init];
+    _repoDesc.numberOfLines = 2;
+    _repoDesc.textColor = [LHTheme textDim];
+    _repoDesc.font = [LHTheme f:11.5 w:UIFontWeightRegular];
+    [_repoCard addSubview:_repoDesc];
+
+    _repoMeta = [[UILabel alloc] init];
+    _repoMeta.numberOfLines = 1;
+    _repoMeta.textColor = [LHTheme textFaint];
+    _repoMeta.font = [LHTheme f:10.5 w:UIFontWeightRegular];
+    [_repoCard addSubview:_repoMeta];
+
+    _chevron = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"chevron.right" size:11 color:[LHTheme textFaint]]];
+    [_repoCard addSubview:_chevron];
 
     return self;
 }
@@ -102,14 +212,57 @@ static NSArray<NSString *> *LHPanWordPool(void) {
 }
 
 - (void)applyItem:(LHTrendingItem *)item index:(NSInteger)index {
-    NSArray<UIColor *> *pair = LHTrendGradients()[index % LHTrendGradients().count];
-    self.gradient.colors = @[(id)pair[0].CGColor, (id)pair[1].CGColor];
+    self.github = item.kind == LHTrendingKindGithub;
+    _cover.hidden = self.github;
+    _titleLabel.hidden = self.github;
+    _subLabel.hidden = self.github;
+    _repoCard.hidden = !self.github;
 
-    self.mark.text = item.mark.length ? item.mark : @"";
-    self.badge.text = item.badge.length ? [NSString stringWithFormat:@" %@ ", item.badge] : @"";
-    self.badge.hidden = item.badge.length == 0;
-    self.titleLabel.text = item.title;
-    self.subLabel.text = item.subtitle;
+    if (self.github) {
+        LHGithubRepo *repo = [item.payload isKindOfClass:LHGithubRepo.class] ? item.payload : nil;
+        NSString *full = repo.fullName.length ? repo.fullName : item.title;
+        NSString *owner = repo.owner.length ? repo.owner : (full.length && [full containsString:@"/"] ? [full componentsSeparatedByString:@"/"][0] : @"");
+        NSString *name = repo.name.length ? repo.name : (full.length && [full containsString:@"/"] ? [full componentsSeparatedByString:@"/"][1] : full);
+
+        NSMutableAttributedString *title = [[NSMutableAttributedString alloc] init];
+        if (owner.length) {
+            [title appendAttributedString:[[NSAttributedString alloc] initWithString:[owner stringByAppendingString:@" / "]
+                attributes:@{NSForegroundColorAttributeName: [LHTheme textDim],
+                             NSFontAttributeName: [LHTheme f:13 w:UIFontWeightRegular]}]];
+        }
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:name ?: @""
+            attributes:@{NSForegroundColorAttributeName: [LHTheme accent],
+                         NSFontAttributeName: [LHTheme f:14 w:UIFontWeightSemibold]}]];
+        _repoName.attributedText = title;
+
+        NSString *desc = repo.summary.length ? repo.summary : @"作者没有写简介";
+        _repoDesc.text = desc;
+
+        NSMutableArray *bits = [NSMutableArray array];
+        if (repo.language.length) [bits addObject:repo.language];
+        [bits addObject:[NSString stringWithFormat:@"★ %@", LHTrendShortCount(repo.stars)]];
+        if (repo.forks > 0) [bits addObject:[NSString stringWithFormat:@"⑂ %@", LHTrendShortCount(repo.forks)]];
+        if (repo.updatedText.length) [bits addObject:[@"更新 " stringByAppendingString:repo.updatedText]];
+        _repoMeta.text = [bits componentsJoinedByString:@"   ·   "];
+
+        LHTrendLoadAvatar(repo.avatar, _avatar);
+        self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", full ?: @"", desc];
+        self.accessibilityTraits = UIAccessibilityTraitButton;
+        return;
+    }
+
+    // 网盘 / 关键词卡：封面是深色渐变 + 类别图标，左下角一枚平台小胶囊
+    NSArray<UIColor *> *pair = LHTrendGradients()[index % LHTrendGradients().count];
+    _gradient.colors = @[(id)pair[0].CGColor, (id)pair[1].CGColor];
+
+    BOOL keyword = item.kind == LHTrendingKindKeyword;
+    NSString *icon = keyword ? @"magnifyingglass" : LHTrendGlyph(item.title);
+    _glyph.image = [LHTheme symbol:icon size:44 color:[UIColor colorWithWhite:1 alpha:0.86]];
+
+    _badge.text = item.badge.length ? item.badge : @"";
+    _badge.hidden = item.badge.length == 0;
+    _titleLabel.text = item.title;
+    _subLabel.text = item.subtitle;
 
     self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", item.title ?: @"", item.subtitle ?: @""];
     self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -118,18 +271,37 @@ static NSArray<NSString *> *LHPanWordPool(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+
+    if (self.github) {
+        _repoCard.frame = CGRectMake(0, 0, w, h);
+        CGFloat x = 60;
+        CGFloat tw = MAX(0, w - x - 30);
+        _avatar.frame = CGRectMake(14, 15, 34, 34);
+        _repoName.frame = CGRectMake(x, 13, tw, 20);
+        _repoDesc.frame = CGRectMake(x, 35, tw, 30);
+        _repoMeta.frame = CGRectMake(x, h - 25, tw, 14);
+        _chevron.frame = CGRectMake(w - 22, (h - 12) / 2, 7, 12);
+        return;
+    }
+
     CGFloat ch = self.coverH;
-    self.gradient.frame = CGRectMake(0, 0, w, ch);
+    _cover.frame = CGRectMake(0, 0, w, ch);
+    _gradient.frame = _cover.bounds;
 
-    CGSize badgeSize = [self.badge sizeThatFits:CGSizeMake(w - 20, 20)];
-    self.badge.frame = CGRectMake(8, 8, MIN(w - 16, badgeSize.width + 2), 17);
+    _glowTop.frame = CGRectMake(w * 0.52, -ch * 0.5, w * 0.86, w * 0.86);
+    _glowTop.layer.cornerRadius = w * 0.43;
+    _glowBottom.frame = CGRectMake(-w * 0.30, ch * 0.52, w * 0.80, w * 0.80);
+    _glowBottom.layer.cornerRadius = w * 0.40;
 
-    CGFloat markH = ch * 0.62;
-    self.mark.font = [LHTheme f:MAX(18, ch * 0.42) w:UIFontWeightHeavy];
-    self.mark.frame = CGRectMake(10, ch - markH - 2, w - 20, markH);
+    CGFloat gh = MIN(52, ch * 0.46);
+    _glyph.frame = CGRectMake(w - gh - 16, (ch - gh) / 2 - 2, gh, gh);
 
-    self.titleLabel.frame = CGRectMake(0, ch + 7, w, 34);
-    self.subLabel.frame = CGRectMake(0, ch + 7 + 34 + 1, w, 14);
+    CGSize badgeSize = [_badge sizeThatFits:CGSizeMake(w - 20, 18)];
+    _badge.frame = CGRectMake(8, ch - 26, MIN(w - 16, badgeSize.width + 12), 18);
+
+    _titleLabel.frame = CGRectMake(0, ch + 8, w, 36);
+    _subLabel.frame = CGRectMake(0, ch + 8 + 36 + 2, w, 14);
 }
 
 @end
@@ -176,11 +348,11 @@ static const NSTimeInterval LHTrendCacheTTL = 600;
     _flame.contentMode = UIViewContentModeScaleAspectFit;
     [_header addSubview:_flame];
 
-    _headerTitle = [LHTheme label:@"" font:[LHTheme f:15 w:UIFontWeightBold] color:[LHTheme text]];
+    _headerTitle = [LHTheme label:@"" font:[LHTheme f:16.5 w:UIFontWeightBold] color:[LHTheme text]];
     [_header addSubview:_headerTitle];
 
     _headerAction = [UIButton buttonWithType:UIButtonTypeSystem];
-    _headerAction.titleLabel.font = [LHTheme f:11.5 w:UIFontWeightMedium];
+    _headerAction.titleLabel.font = [LHTheme f:12 w:UIFontWeightMedium];
     [_headerAction setTitleColor:[LHTheme textDim] forState:UIControlStateNormal];
     [_headerAction addTarget:self action:@selector(actionTapped) forControlEvents:UIControlEventTouchUpInside];
     [_header addSubview:_headerAction];
@@ -589,34 +761,45 @@ static const NSTimeInterval LHTrendCacheTTL = 600;
     CGFloat w = self.bounds.size.width;
     if (w < 60) return;
 
-    self.header.frame = CGRectMake(0, 0, w, 28);
-    self.flame.frame = CGRectMake(0, 7, 15, 15);
-    self.headerTitle.frame = CGRectMake(20, 0, w - 110, 28);
+    self.header.frame = CGRectMake(0, 0, w, 30);
+    self.flame.frame = CGRectMake(0, 8, 15, 15);
+    self.headerTitle.frame = CGRectMake(20, 0, w - 110, 30);
 
     CGSize actionSize = [self.headerAction.titleLabel sizeThatFits:CGSizeMake(120, 24)];
     CGFloat actionW = MAX(64, actionSize.width + 8);
-    self.headerAction.frame = CGRectMake(w - actionW, 2, actionW, 24);
+    self.headerAction.frame = CGRectMake(w - actionW, 3, actionW, 24);
 
     self.spinner.center = CGPointMake(w / 2, 78);
     self.status.frame = CGRectMake(16, 98, w - 32, 36);
 
-    CGFloat gap = 10;
-    CGFloat colW = (w - gap) / 2.0;
-    CGFloat coverH = MIN(120, MAX(72, colW * 0.52));
-    CGFloat cardH = coverH + 58;
-    CGFloat y = 34;
+    CGFloat y = 38;
 
-    for (NSInteger i = 0; i < self.cards.count; i++) {
-        LHTrendingCard *card = self.cards[i];
-        card.coverH = coverH;
-        CGFloat x = (i % 2 == 0) ? 0 : (colW + gap);
-        card.frame = CGRectMake(x, y, colW, cardH);
-        if (i % 2 == 1) y += cardH + 12;
-        card.hidden = self.loading;
+    if (self.githubMode) {
+        // GitHub 用一个通栏列表，和 GitHub 自己的搜索结果一个读法
+        CGFloat rowH = 96;
+        for (NSInteger i = 0; i < self.cards.count; i++) {
+            LHTrendingCard *card = self.cards[i];
+            card.frame = CGRectMake(0, y, w, rowH);
+            y += rowH + 10;
+            card.hidden = self.loading;
+        }
+    } else {
+        CGFloat gap = 10;
+        CGFloat colW = (w - gap) / 2.0;
+        CGFloat coverH = MIN(150, MAX(96, colW * 0.70));
+        CGFloat cardH = coverH + 68;
+        for (NSInteger i = 0; i < self.cards.count; i++) {
+            LHTrendingCard *card = self.cards[i];
+            card.coverH = coverH;
+            CGFloat x = (i % 2 == 0) ? 0 : (colW + gap);
+            card.frame = CGRectMake(x, y, colW, cardH);
+            if (i % 2 == 1) y += cardH + 14;
+            card.hidden = self.loading;
+        }
+        if (self.cards.count % 2 == 1) y += cardH + 14;
     }
-    if (self.cards.count % 2 == 1) y += cardH + 12;
 
-    if (y > 34 && self.cards.count) y += 2;
+    if (y > 38 && self.cards.count) y += 2;
     self.footer.frame = CGRectMake(8, y + 6, w - 16, 28);
 
     CGFloat height = MAX(y + 40, 200);
