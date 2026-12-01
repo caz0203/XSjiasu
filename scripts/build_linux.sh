@@ -11,7 +11,7 @@ SDK="${SDK:-$HOME/sdks/iPhoneOS16.5.sdk}"
 CLANG="${CLANG:-clang}"
 LDID="${LDID:-ldid}"
 APP_NAME="ShiLian"
-VERSION="3.5.1"
+VERSION="3.5.2"
 IPA_NAME="FileDownloadAssistant-$VERSION-ios16.ipa"
 BUILD_DIR="build"
 

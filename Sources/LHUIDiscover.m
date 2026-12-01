@@ -925,6 +925,49 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     return v;
 }
 
+/// 仓库全名一行：点一下复制仓库地址，右侧小图标提示这一行可点
+- (UIView *)copyableNameRow:(UILabel *)name {
+    UIView *row = [UIView new];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.userInteractionEnabled = YES;
+
+    UIImageView *hint = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"doc.on.doc" size:12 color:[LHTheme textFaint]]];
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    hint.contentMode = UIViewContentModeScaleAspectFit;
+    hint.userInteractionEnabled = NO;
+
+    [row addSubview:name];
+    [row addSubview:hint];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.heightAnchor constraintGreaterThanOrEqualToConstant:30],
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [name.topAnchor constraintGreaterThanOrEqualToAnchor:row.topAnchor],
+        [name.bottomAnchor constraintLessThanOrEqualToAnchor:row.bottomAnchor],
+        [name.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [name.trailingAnchor constraintLessThanOrEqualToAnchor:hint.leadingAnchor constant:-8],
+        [hint.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [hint.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [hint.widthAnchor constraintEqualToConstant:15],
+        [hint.heightAnchor constraintEqualToConstant:15]
+    ]];
+
+    [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(copyRepoAddress)]];
+    row.isAccessibilityElement = YES;
+    row.accessibilityTraits = UIAccessibilityTraitButton;
+    row.accessibilityLabel = self.repo.fullName;
+    row.accessibilityHint = @"复制仓库地址";
+    return row;
+}
+
+- (void)copyRepoAddress {
+    if (self.repo.fullName.length == 0) return;
+    NSString *url = self.repo.htmlURL.length ? self.repo.htmlURL
+                                             : [NSString stringWithFormat:@"https://github.com/%@", self.repo.fullName];
+    UIPasteboard.generalPasteboard.string = url;
+    [LHTools haptic];
+    [LHTools toast:@"已复制仓库地址"];
+}
+
 - (void)rebuild {
     for (UIView *v in self.stack.arrangedSubviews) {
         [self.stack removeArrangedSubview:v];
@@ -935,6 +978,8 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     UIView *head = [self cardWithColor:[LHTheme glassSurface]];
     UILabel *name = LHDiscoverLabel(self.repo.fullName, 16, UIFontWeightBold, [LHTheme text]);
     name.numberOfLines = 2;
+    name.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *nameRow = [self copyableNameRow:name];
     UILabel *desc = LHDiscoverLabel(self.repo.summary.length ? self.repo.summary : @"（作者没有写简介）",
                                     12.5, UIFontWeightRegular, [LHTheme textDim]);
     UILabel *meta = LHDiscoverLabel([self metaText], 11, UIFontWeightRegular, [LHTheme textFaint]);
@@ -942,7 +987,7 @@ static UILabel *LHDiscoverLabel(NSString *text, CGFloat size, UIFontWeight weigh
     UILabel *owner = LHDiscoverLabel([NSString stringWithFormat:@"@%@%@", self.repo.owner,
                                       self.repo.license.length ? [NSString stringWithFormat:@"   ·   %@ License", self.repo.license] : @""],
                                      11, UIFontWeightMedium, [LHTheme textFaint]);
-    UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[name, owner, desc, meta]];
+    UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, owner, desc, meta]];
     inner.axis = UILayoutConstraintAxisVertical;
     inner.spacing = 7;
     inner.translatesAutoresizingMaskIntoConstraints = NO;
