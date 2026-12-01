@@ -12,7 +12,7 @@
 | 版本 | 3.6.0 (25) |
 | 最低系统 | iOS 16.0，arm64 |
 | 安装包 | `FileDownloadAssistant-3.6.0-ios16.ipa` · 825 KB |
-| SHA-256 | `659956bf5cc41730de30874df2dd033c10074c4a1ac12b5fb74d5754bd8b06fe` |
+| SHA-256 | `1138b5976ab50821e3d3d9a5e9c01aff9f0bb17e48511921cc24fcaa12a3ecaf` |
 | 体积 | 纯 Objective-C + 系统框架，无第三方二进制 |
 | 安装方式 | TrollStore 巨魔 / 证书签名（Sideloadly、Esign、AltStore、爱思） |
 | 作者 | 小帅 · 57844458@qq.com |
@@ -46,7 +46,7 @@
 
 - 版本：**3.6.0 (25)**，iOS 16.0+ / arm64
 - 安装包：`FileDownloadAssistant-3.6.0-ios16.ipa` · 825 KB
-- SHA-256：`659956bf5cc41730de30874df2dd033c10074c4a1ac12b5fb74d5754bd8b06fe`
+- SHA-256：`1138b5976ab50821e3d3d9a5e9c01aff9f0bb17e48511921cc24fcaa12a3ecaf`
 
 ---
 

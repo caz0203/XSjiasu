@@ -294,6 +294,9 @@ static NSString *LHLinkSymbolName(NSString *symbol) {
     self.preview = [AVCaptureVideoPreviewLayer layerWithSession:self.session];
     self.preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
     self.preview.frame = self.view.bounds;
+    if ([self.preview.connection isVideoOrientationSupported]) {
+        self.preview.connection.videoOrientation = AVCaptureVideoOrientationPortrait;
+    }
     [self.view.layer insertSublayer:self.preview atIndex:0];
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
