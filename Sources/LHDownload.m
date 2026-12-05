@@ -1,4 +1,5 @@
 #import "LHDownloadInternal.h"
+#import "LHLog.h"
 
 NSString *const LHDownloadDidUpdateNotification = @"LHDownloadDidUpdateNotification";
 
@@ -327,6 +328,8 @@ static const NSTimeInterval kLHProbeTTL = 300;
     t.title = title.length ? title : [LHTools fileNameFromURL:url];
     t.fileName = fileName ?: @"";
     t.isHLS = [url.lowercaseString containsString:@".m3u8"];
+    LHLogI(@"下载", @"入队 %@ · 头{%@} · %@", t.title,
+           [LHLog maskedHeaders:t.headers], [LHLog summaryForURL:url]);
     [self.mutableTasks insertObject:t atIndex:0];
     [self saveNow];
     [self notifyThrottled:YES];
@@ -481,6 +484,7 @@ static const NSTimeInterval kLHProbeTTL = 300;
     task.errorText = message.length ? message : @"下载失败";
     task.speed = 0;
     task.activeConnections = 0;
+    LHLogE(@"下载", @"任务失败 %@：%@", task.title, task.errorText);
     [self saveNow];
     [self notifyThrottled:YES];
 }

@@ -10,6 +10,7 @@
 #import "LHPanKit.h"
 #import "LHPanLogin.h"
 #import "LHPanCenter.h"
+#import "LHLog.h"
 
 #pragma mark - 排序
 
@@ -1077,7 +1078,13 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         }
         NSMutableDictionary *h = [headers mutableCopy] ?: [NSMutableDictionary dictionary];
         for (NSString *k in self.session.headers) if (!h[k]) h[k] = self.session.headers[k];
-        [[LHDownloadManager shared] enqueueURL:url headers:h title:entry.name fileName:entry.name];
+        LHTask *task = [[LHDownloadManager shared] enqueueURL:url headers:h title:entry.name fileName:entry.name];
+        LHPanProvider *p = self.provider;
+        LHPanSession *sess = self.session;
+        LHPanEntry *en = entry;
+        task.linkRefresher = ^(void (^done)(NSString *, NSDictionary *, NSString *)) {
+            [p resolveDownload:en session:sess completion:done];
+        };
         [LHTools toast:[NSString stringWithFormat:@"已加入下载 · %@", entry.name]];
     }];
 }
@@ -1100,6 +1107,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
 ///   转存超时、空间不足、分享限制 → 重试 / 浏览器打开
 - (void)showResolveFailure:(NSString *)error entry:(LHPanEntry *)entry {
     NSString *pid = self.session.providerId ?: @"";
+    LHLogW(@"网盘", @"%@ 取链失败 · %@ · %@", pid, entry.name ?: @"未命名", error ?: @"接口没有返回直链");
     NSString *name = [self.provider.class platformName] ?: @"该网盘";
     BOOL tokenMissing = [error containsString:@"没有可用的登录令牌"] || [error containsString:@"重新登录一次"];
     BOOL authIssue = [self errorLooksLikeAuth:error] || tokenMissing;
@@ -1220,7 +1228,12 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
         if (url.length) {
             NSMutableDictionary *h = [headers mutableCopy] ?: [NSMutableDictionary dictionary];
             for (NSString *k in self.session.headers) if (!h[k]) h[k] = self.session.headers[k];
-            [[LHDownloadManager shared] enqueueURL:url headers:h title:e.name fileName:e.name];
+            LHTask *task = [[LHDownloadManager shared] enqueueURL:url headers:h title:e.name fileName:e.name];
+            LHPanProvider *p = self.provider;
+            LHPanSession *sess = self.session;
+            task.linkRefresher = ^(void (^done)(NSString *, NSDictionary *, NSString *)) {
+                [p resolveDownload:e session:sess completion:done];
+            };
         } else {
             [self.failedNames addObject:e.name ?: @"未命名"];
         }

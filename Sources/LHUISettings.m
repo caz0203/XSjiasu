@@ -4,6 +4,8 @@
 #import "LHPanCenter.h"
 #import "LHDownloadPath.h"
 #import "LHSearchKit.h"
+#import "LHLog.h"
+#import "LHLogUI.h"
 
 #pragma mark - 外观选择单元格
 
@@ -278,7 +280,9 @@ static UIImage *LHSettingIcon(NSString *symbol, UIColor *color) {
               @{@"id": @"clearhistory", @"title": @"清空解析记录", @"icon": @"clock.arrow.circlepath", @"tint": @0xE06060, @"detail": [NSString stringWithFormat:@"%lu 条", (unsigned long)[LHStore shared].history.count]},
               @{@"id": @"cleartasks", @"title": @"清除已完成任务", @"icon": @"trash.fill", @"tint": @0xE06060, @"detail": @""}
         ]},
-        @{@"title": @"关于", @"rows": @[
+        @{@"title": @"关于", @"footer": @"遇到下载失败、闪退，可以打开「运行日志」导出后发给我。日志只写在本机，包含失败原因、接口状态码和崩溃堆栈；Cookie、直链签名等敏感内容已打码。", @"rows": @[
+              @{@"id": @"logs", @"title": @"运行日志", @"icon": @"doc.text.magnifyingglass", @"tint": @0x8A93A4,
+                @"detail": [NSString stringWithFormat:@"%ld 条报错 · 可导出", (long)[LHLog recentErrorCount]]},
               @{@"id": @"author", @"title": @"作者", @"icon": @"person.crop.circle.fill", @"tint": @0x3A9BF0, @"detail": @"小帅"},
               @{@"id": @"mail", @"title": @"联系邮箱", @"icon": @"envelope.fill", @"tint": @0x3DBE7A, @"detail": @"57844458@qq.com"},
               @{@"id": @"version", @"title": @"版本", @"icon": @"info.circle.fill", @"tint": @0x8A93A4, @"detail": [NSString stringWithFormat:@"%@ (%@)", shortVer, buildVer]},
@@ -438,6 +442,13 @@ static UIImage *LHSettingIcon(NSString *symbol, UIColor *color) {
         sheet.popoverPresentationController.sourceView = tableView;
         sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
         [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+
+    if ([sid isEqualToString:@"logs"]) {
+        LHLogViewController *vc = [LHLogViewController new];
+        vc.hidesBottomBarWhenPushed = YES;
+        [self.navigationController pushViewController:vc animated:YES];
         return;
     }
 

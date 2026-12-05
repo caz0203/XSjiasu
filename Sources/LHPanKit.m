@@ -4,6 +4,7 @@
 //
 
 #import "LHPanKit.h"
+#import "LHLog.h"
 #import "LHServices.h"
 #import <CommonCrypto/CommonCryptor.h>
 #import <zlib.h>
@@ -203,6 +204,14 @@ static void LHPanCall(NSString *method, NSString *url, NSDictionary *headers, id
             if ([obj isKindOfClass:NSDictionary.class]) json = obj;
         }
         NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        // 每个网盘接口都留一条：状态码 / 响应头 / 错误页摘要，定位「取不到直链」时全靠它
+        [LHLog httpTag:@"网盘" request:req response:(NSHTTPURLResponse *)resp body:data];
+        if (error) {
+            LHLogE(@"网盘", @"%@ 请求失败：%@", [LHLog summaryForURL:url], error.localizedDescription);
+        } else if (json && [json[@"code"] integerValue] != 0 && code < 400) {
+            LHLogW(@"网盘", @"%@ 业务码 %@ · %@", [LHLog summaryForURL:url],
+                   json[@"code"], LHPanStr(json[@"message"]) ?: @"");
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) { done(nil, error.localizedDescription ?: @"网络错误"); return; }
             if (!json) {

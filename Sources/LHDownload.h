@@ -49,6 +49,11 @@ extern NSString *const LHDownloadDidUpdateNotification;
 /// 智能加速后的目标连接数
 @property (nonatomic, assign) NSInteger plannedConnections;
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *headers;
+/// 直链过期 / 被风控（401 / 403 / 410 / 412）时重新签名一次。
+/// 只在内存里，由网盘解析入口挂上；重启后失效，走正常重新解析。
+@property (nonatomic, copy, nullable) void (^linkRefresher)(void (^done)(NSString *_Nullable url,
+                                                                     NSDictionary<NSString *, NSString *> *_Nullable headers,
+                                                                     NSString *_Nullable error));
 @property (nonatomic, strong) NSMutableArray<LHSegment *> *segments;
 - (double)progress;
 - (NSString *)stateText;

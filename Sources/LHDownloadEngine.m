@@ -1,4 +1,5 @@
 #import "LHDownloadInternal.h"
+#import "LHLog.h"
 #import <CommonCrypto/CommonCrypto.h>
 #import <limits.h>
 #import <fcntl.h>
@@ -12,16 +13,54 @@ static char kLHProbeHeadersKey;
 
 @interface LHDownloadManager (EnginePrivate)
 - (void)probeOnce:(NSString *)url headers:(NSDictionary *)headers ranged:(BOOL)ranged completion:(void (^)(long long size, BOOL ranges, NSString *mime, NSString *name, NSURL *finalURL))completion;
-- (void)launchPiece:(LHJob *)job index:(NSInteger)idx;
+- (BOOL)launchPiece:(LHJob *)job index:(NSInteger)idx;
 - (NSInteger)nextPieceIndex:(LHJob *)job;
 - (BOOL)allPiecesFinished:(LHJob *)job;
 - (void)retryPiece:(LHJob *)job index:(NSInteger)idx after:(double)delay;
 - (void)finalizeJob:(LHJob *)job;
 - (void)switchToSingleStream:(LHTask *)task;
+- (void)refreshLinkForJob:(LHJob *)job piece:(NSInteger)idx status:(NSInteger)status;
 - (void)buildPiecesForJob:(LHJob *)job;
 - (void)splitRemaining:(LHJob *)job total:(long long)total;
 - (long long)pieceSizeForTotal:(long long)total connections:(NSInteger)n;
 @end
+
+/// 错误响应体摘要：把 HTML 标签压掉，只留能看懂的一句话
+static NSString *LHErrorBodyText(NSData *data) {
+    if (data.length == 0) return @"";
+    NSUInteger len = MIN(data.length, (NSUInteger)900);
+    NSData *cut = [data subdataWithRange:NSMakeRange(0, len)];
+    NSString *text = [[NSString alloc] initWithData:cut encoding:NSUTF8StringEncoding];
+    if (!text.length) text = [[NSString alloc] initWithData:cut encoding:NSISOLatin1StringEncoding];
+    if (!text.length) return @"";
+    if ([text containsString:@"<"]) {
+        text = [text stringByReplacingOccurrencesOfString:@"<[^>]+>" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+    }
+    text = [text stringByReplacingOccurrencesOfString:@"\\s+" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+    text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (text.length > 180) text = [[text substringToIndex:180] stringByAppendingString:@"…"];
+    return text;
+}
+
+/// 风控类失败的界面文案：短，能看懂，给出下一步
+static NSString *LHAuthFailureText(NSInteger status) {
+    switch (status) {
+        case 412: return @"直链被风控拦截（HTTP 412），请重新解析";
+        case 403: return @"直链已失效（HTTP 403），请重新解析";
+        case 410: return @"直链已过期（HTTP 410），请重新解析";
+        case 401: return @"需要登录（HTTP 401），请先登录网盘";
+        default:  return [NSString stringWithFormat:@"连接失败（HTTP %ld）", (long)status];
+    }
+}
+
+/// 夸克 / UC 的直链对并发极其敏感：短时间十几个 Range 请求会被判成爬虫，
+/// 直接回 412。识别出来后先用 8 条错峰起跑，稳定了再慢慢加。
+static BOOL LHIsConcurrencySensitive(NSString *url, NSDictionary *headers) {
+    NSString *host = [NSURLComponents componentsWithString:url ?: @""].host.lowercaseString ?: @"";
+    if ([host containsString:@"quark"] || [host containsString:@"uc.cn"] || [host containsString:@"myquark"]) return YES;
+    NSString *ua = headers[@"User-Agent"] ?: @"";
+    return [ua containsString:@"quark-cloud-drive"] || [ua containsString:@"uc-cloud-drive"];
+}
 
 @implementation LHDownloadManager (Engine)
 
@@ -49,6 +88,7 @@ static char kLHProbeHeadersKey;
     if (ranged) [req setValue:@"bytes=0-1" forHTTPHeaderField:@"Range"];
     [req setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     req.timeoutInterval = 20;
+    LHLogD(@"下载", @"探测 %@", [LHLog summaryForURL:url]);
     NSURLSessionDataTask *t = [self.session dataTaskWithRequest:req];
     t.taskDescription = @"__probe__";
     objc_setAssociatedObject(t, &kLHProbeKey, [completion copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -167,9 +207,17 @@ static char kLHProbeHeadersKey;
 
     NSInteger base = MAX(1, MIN((NSInteger)[LHStore shared].segmentCount, 48));
     job.baseTarget = base;
+    job.maxTarget = 48;
     NSInteger remaining = 0;
     for (LHSegment *s in job.pieces) if (![s finished]) remaining++;
     job.target = MIN(base, MAX(1, remaining));
+    if (LHIsConcurrencySensitive(task.urlString, task.headers)) {
+        job.calm = YES;
+        job.maxTarget = 8;
+        job.baseTarget = MIN(job.baseTarget, 8);
+        job.target = MIN(job.target, 8);
+        LHLogI(@"下载", @"%@ 识别为夸克/UC 直链：先 8 线程错峰起跑", task.title);
+    }
     job.cursor = 0;
     job.lastBytes = task.received;
     job.lastAdapt = CACurrentMediaTime();
@@ -198,6 +246,10 @@ static char kLHProbeHeadersKey;
     task.plannedConnections = job.target;
     task.activeConnections = 0;
     self.jobs[task.taskId] = job;
+    LHLogI(@"下载", @"开始 %@ · %@ · %ld 线程 · %@ · %@", task.title,
+           task.totalSize > 0 ? [LHTools humanSize:task.totalSize] : @"大小未知",
+           (long)job.target, task.supportsRange ? @"支持分段" : @"单流",
+           [LHLog summaryForURL:task.urlString]);
 
     [self pumpJob:job];
     dispatch_async(dispatch_get_main_queue(), ^{ [self beginBackgroundGrace]; });
@@ -225,6 +277,8 @@ static char kLHProbeHeadersKey;
     LHTask *task = job.task;
     if (!task || task.state != LHTaskStateRunning) return;
     if (job.target < 1) job.target = 1;
+    if (job.maxTarget <= 0) job.maxTarget = 48;
+    if (job.target > job.maxTarget) job.target = job.maxTarget;
 
     NSInteger guard = 0;
     while (job.active < job.target && guard++ < 1024) {
@@ -232,7 +286,8 @@ static char kLHProbeHeadersKey;
         if (idx < 0) break;
         job.cursor = idx + 1;
         if ([job.pieces[idx] finished]) continue;
-        [self launchPiece:job index:idx];
+        // 收敛模式下错峰起连接：一次把 24 个请求砸到同一张签名上，最容易被判成爬虫
+        if (![self launchPiece:job index:idx]) break;
     }
     task.activeConnections = job.active;
     task.plannedConnections = job.target;
@@ -244,13 +299,27 @@ static char kLHProbeHeadersKey;
     }
 }
 
-- (void)launchPiece:(LHJob *)job index:(NSInteger)idx {
+- (BOOL)launchPiece:(LHJob *)job index:(NSInteger)idx {
     LHTask *task = job.task;
-    if (!task || job.closed || idx < 0 || idx >= (NSInteger)job.pieces.count) return;
+    if (!task || job.closed || idx < 0 || idx >= (NSInteger)job.pieces.count) return YES;
     LHSegment *p = job.pieces[idx];
     long long from = job.singleStream ? 0 : (p.start + p.received);
     long long to = job.singleStream ? -1 : p.end;
-    if (to >= 0 && from > to) return;
+    if (to >= 0 && from > to) return YES;
+
+    // 收敛模式：相邻连接至少隔 160ms，像正常客户端一样逐个开局
+    CFTimeInterval now = CACurrentMediaTime();
+    if (job.calm && job.lastLaunch > 0 && now - job.lastLaunch < 0.16) {
+        if (!job.staggerScheduled) {
+            job.staggerScheduled = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), self.schedQueue, ^{
+                job.staggerScheduled = NO;
+                [self pumpJob:job];
+            });
+        }
+        return NO;
+    }
+    job.lastLaunch = now;
 
     NSMutableURLRequest *req = [LHHTTP requestWithURL:task.urlString headers:task.headers];
     if (to >= 0) {
@@ -282,6 +351,7 @@ static char kLHProbeHeadersKey;
     job.active++;
     job.lastActivity = CACurrentMediaTime();
     [dt resume];
+    return YES;
 }
 
 - (void)retryPiece:(LHJob *)job index:(NSInteger)idx after:(double)delay {
@@ -315,6 +385,7 @@ static char kLHProbeHeadersKey;
     // 排空已排队的写入再 fsync，finishTask 读到的文件大小才是真实值
     [job.writer finish];
     if (task.totalSize > 0) task.segments = [NSMutableArray array];  // 已完成，指针替换避免与主线程枚举冲突
+    LHLogI(@"下载", @"完成 %@ · %@", task.title, [LHTools humanSize:task.received > 0 ? task.received : task.totalSize]);
     [self finishTask:task];
 }
 
@@ -385,11 +456,12 @@ static char kLHProbeHeadersKey;
 
             // 起步 24 条，网速还在涨就每 2 秒再加 6 条，最多加到 base+24（上限 48）。
             // 多连接限速的网盘上，这一段爬坡决定了能不能吃满带宽。
-            if (smart && job.active >= job.target && job.target < 48 && job.target < base + 24) {
+            // 被风控过的任务有 maxTarget 封顶，不再往上撞。
+            if (smart && job.target < job.maxTarget && job.active >= job.target && job.target < 48 && job.target < base + 24) {
                 BOOL improving = delta > job.lastSpeed * 1.03 && delta > 512 * 1024;
                 job.boostStreak = improving ? job.boostStreak + 1 : 0;
                 if (job.boostStreak >= 2) {
-                    job.target = MIN(48, MIN(base + 24, job.target + 6));
+                    job.target = MIN(job.maxTarget, MIN(48, MIN(base + 24, job.target + 6)));
                     job.boostStreak = 0;
                     [self pumpJob:job];
                 }
@@ -461,6 +533,16 @@ static char kLHProbeHeadersKey;
                 }
             }
 
+            // 收敛模式下跑稳了再小幅放线程，别一步回到 24 又被打回 412
+            if (job.calm && job.authErrors == 0 && job.maxTarget < 16 &&
+                job.target >= job.maxTarget && task.received > 8 * 1024 * 1024) {
+                job.maxTarget = MIN(16, job.maxTarget + 4);
+                job.target = job.maxTarget;
+                job.baseTarget = job.maxTarget;
+                LHLogI(@"下载", @"%@ 风控稳定，线程加到 %ld", task.title, (long)job.target);
+                [self pumpJob:job];
+            }
+
             // 429/503 打击：降线程并冷却，避免被服务端拉黑
             if (job.errorBurst >= 2 && now - job.lastErrorAt < 6) {
                 job.target = MAX(4, MIN(job.target, base));
@@ -515,6 +597,14 @@ static char kLHProbeHeadersKey;
         }
         NSURL *finalURL = r.URL ?: dataTask.currentRequest.URL;
         NSDictionary *headers = objc_getAssociatedObject(dataTask, &kLHProbeHeadersKey);
+        if (r.statusCode >= 400) {
+            LHLogW(@"下载", @"探测被拒 HTTP %ld %@  %@", (long)r.statusCode,
+                   [LHLog summaryForURL:(dataTask.originalRequest.URL.absoluteString ?: @"" )],
+                   [LHLog maskedHeaders:headers ?: @{}]);
+        } else {
+            LHLogD(@"下载", @"探测结果 %ld · %lld 字节 · Range=%@ · %@", (long)r.statusCode, size,
+                   ranges ? @"是" : @"否", [LHLog summaryForURL:finalURL.absoluteString]);
+        }
 
         // 结果入缓存：解析阶段预热过的话，点下载时直接命中，不再等探测
         NSString *probeURL = dataTask.originalRequest.URL.absoluteString ?: dataTask.currentRequest.URL.absoluteString ?: @"";
@@ -534,7 +624,8 @@ static char kLHProbeHeadersKey;
         completionHandler(r.statusCode == 206 ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
 
         // Range 探测被拒（405/400/无长度）时，用普通 GET 再探一次拿 Content-Length
-        if (ranged && (r.statusCode >= 400 || size <= 0) && !(r.statusCode == 401 || r.statusCode == 403)) {
+        if (ranged && (r.statusCode >= 400 || size <= 0) &&
+            !(r.statusCode == 401 || r.statusCode == 403 || r.statusCode == 410 || r.statusCode == 412)) {
             NSString *retryURL = r.URL.absoluteString ?: dataTask.currentRequest.URL.absoluteString;
             if (retryURL.length && cb) {
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -593,12 +684,19 @@ static char kLHProbeHeadersKey;
         }
     }
 
-    // 遇到限流/无权限：记一次错误，让自适应降线程
-    if (r.statusCode == 429 || r.statusCode == 503 || r.statusCode == 403) {
-        dispatch_async(self.schedQueue, ^{
-            job.errorBurst++;
-            job.lastErrorAt = CACurrentMediaTime();
-        });
+    // 4xx / 5xx 的响应体是错误页，绝不能写进文件：一旦写进去，续传会按已收字节跳过这段，
+    // 文件就永久坏了。这里只让响应体进来收一小段给日志，didReceiveData 里直接丢弃。
+    if (r.statusCode >= 400) {
+        c.httpError = YES;
+        c.errorBody = [NSMutableData dataWithCapacity:1024];
+        if (r.statusCode == 429 || r.statusCode == 503) {
+            dispatch_async(self.schedQueue, ^{
+                job.errorBurst++;
+                job.lastErrorAt = CACurrentMediaTime();
+            });
+        }
+        completionHandler(NSURLSessionResponseAllow);
+        return;
     }
     completionHandler(NSURLSessionResponseAllow);
 }
@@ -609,6 +707,11 @@ static char kLHProbeHeadersKey;
     LHTask *task = c.task;
     LHJob *job = c.job;
     if (!task || !job || job.closed || task.state != LHTaskStateRunning) return;
+
+    if (c.httpError) {
+        if (c.errorBody.length < 2048) [c.errorBody appendData:data];
+        return;
+    }
 
     long long n = (long long)data.length;
     if (n <= 0) return;
@@ -699,8 +802,24 @@ static char kLHProbeHeadersKey;
         }
 
         LHSegment *p = (idx >= 0 && idx < (NSInteger)job.pieces.count) ? job.pieces[idx] : nil;
-        if (job.singleStream && !error && p) {
+        BOOL authClass = (status == 401 || status == 403 || status == 410 || status == 412);
+
+        if (httpError) {
+            if (authClass) job.authErrors++;
+            NSInteger seen = authClass ? job.authErrors : [job.retries[@(idx)] integerValue];
+            // 只记前几次和每 10 次，避免 24 条连接把日志刷爆
+            if (authClass ? (seen <= 3 || seen % 10 == 0) : (seen <= 1)) {
+                NSString *body = LHErrorBodyText(c.errorBody);
+                LHLogW(@"下载", @"%@ 分片被拒 HTTP %ld%s%@  %@  body{%@}",
+                       task.title, (long)status, authClass ? "（风控/签名）" : "",
+                       error ? [NSString stringWithFormat:@" · %@", error.localizedDescription] : @"",
+                       [LHLog summaryForURL:task.urlString], body.length ? body : @"空");
+            }
+        }
+
+        if (job.singleStream && !error && !httpError && p) {
             if (p.received <= 0) {
+                LHLogE(@"下载", @"%@ 服务器返回空内容（HTTP %ld）", task.title, (long)status);
                 [self failTask:task message:@"服务器返回空内容"];
                 [self closeJobFile:job];
                 [self.jobs removeObjectForKey:task.taskId];
@@ -718,15 +837,37 @@ static char kLHProbeHeadersKey;
             return;
         }
 
+        // 被风控：先收敛到 4 线程错峰，撞够 4 次就重新签一次直链
+        if (authClass) {
+            if (!job.calm) {
+                job.calm = YES;
+                job.maxTarget = 4;
+                job.baseTarget = MIN(job.baseTarget, 4);
+                job.target = MAX(1, MIN(job.target, 4));
+                job.boostStreak = 0;
+                LHLogW(@"下载", @"%@ HTTP %ld：切到收敛模式（4 线程错峰），避免继续被风控",
+                       task.title, (long)status);
+            }
+            if (job.authErrors >= 4 && !job.refreshed && task.linkRefresher) {
+                [self refreshLinkForJob:job piece:idx status:status];
+                return;
+            }
+        }
+
         NSInteger attempts = [job.retries[@(idx)] integerValue];
-        if (attempts >= 6 || status == 416) {
+        NSInteger maxAttempts = authClass ? 10 : 6;
+        if (attempts >= maxAttempts || status == 416) {
             if (status == 416) {
                 // 服务器认为范围非法：目标文件可能已变化
                 [self invalidateProbeForURL:task.urlString];
                 [self failTask:task message:@"文件已变化，请重新解析下载"];
+            } else if (authClass) {
+                [self failTask:task message:LHAuthFailureText(status)];
             } else {
                 [self failTask:task message:(error.localizedDescription.length ? error.localizedDescription : [NSString stringWithFormat:@"连接失败（HTTP %ld）", (long)status])];
             }
+            LHLogE(@"下载", @"%@ 放弃：HTTP %ld · 已收 %lld/%lld · %@", task.title, (long)status,
+                   task.received, task.totalSize, error.localizedDescription ?: @"-");
             [self closeJobFile:job];
             [self.jobs removeObjectForKey:job.task.taskId];
             return;
@@ -735,6 +876,7 @@ static char kLHProbeHeadersKey;
 
         // 第一次立刻重试（多半是偶发 RST）；之后 0.5s 起指数退避，封顶 8s
         double delay = (attempts == 0) ? 0.08 : MIN(8.0, 0.5 * pow(2.0, (double)(attempts - 1)));
+        if (authClass) delay = MAX(delay, 1.2);
         NSString *retryAfter = [r valueForHTTPHeaderField:@"Retry-After"];
         if (retryAfter.length) {
             double secs = retryAfter.doubleValue;
@@ -743,6 +885,70 @@ static char kLHProbeHeadersKey;
         if (status == 429 || status == 503) delay = MAX(delay, 2.0);
         if (httpError && status != 429 && status != 503 && attempts >= 2) delay = MAX(delay, 1.5);
         [self retryPiece:job index:idx after:delay];
+    });
+}
+
+
+#pragma mark - 直链重签
+
+/// 401/403/410/412 撞够次数后，请网盘重新签一张直链再续传。
+/// 夸克、123 这类平台的签名只活很短一段时间，任务在后台停一会儿就必然过期。
+- (void)refreshLinkForJob:(LHJob *)job piece:(NSInteger)idx status:(NSInteger)status {
+    LHTask *task = job.task;
+    if (!task) return;
+    void (^refresher)(void (^)(NSString *, NSDictionary *, NSString *)) = task.linkRefresher;
+    if (!refresher) {
+        [self retryPiece:job index:idx after:2.0];
+        return;
+    }
+    job.refreshed = YES;
+    LHLogI(@"下载", @"%@ 直链可能已过期（HTTP %ld），重新签名…", task.title, (long)status);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        refresher(^(NSString *url, NSDictionary *headers, NSString *error) {
+            dispatch_async(self.schedQueue, ^{
+                if (job.closed || task.state != LHTaskStateRunning) return;
+                if (url.length == 0) {
+                    LHLogW(@"下载", @"%@ 重新签名失败：%@", task.title, error ?: @"空直链");
+                    [self retryPiece:job index:idx after:2.5];
+                    return;
+                }
+                NSString *old = task.urlString;
+                if (old.length && ![old isEqualToString:url]) [self invalidateProbeForURL:old];
+                task.urlString = url;
+                if (headers.count) {
+                    NSMutableDictionary *h = [task.headers mutableCopy] ?: [NSMutableDictionary dictionary];
+                    [h addEntriesFromDictionary:headers];
+                    task.headers = h;
+                }
+                job.validator = nil;
+                job.authErrors = 0;
+                [job.retries removeAllObjects];   // 换了新签名，重试计数重新算
+                job.lastLaunch = 0;
+                job.maxTarget = MAX(job.maxTarget, 6);   // 新签名先给 6 条，稳住再说
+                job.target = MAX(1, MIN(6, job.baseTarget));
+                LHLogI(@"下载", @"%@ 直链已更新，从断点继续（%ld 线程）", task.title, (long)job.target);
+
+                // 探测阶段就被 412 挡掉时没有文件大小，单流跑既看不到进度也不能续传：
+                // 换了新签名后重新探一次，回到正常的分片下载
+                if (task.totalSize <= 0) {
+                    LHLogI(@"下载", @"%@ 重新探测文件大小…", task.title);
+                    [self closeJobFile:job];
+                    [self.jobs removeObjectForKey:task.taskId];
+                    [self probe:task.urlString headers:task.headers completion:^(long long size, BOOL ranges, NSString *mime, NSString *name, NSURL *finalURL) {
+                        dispatch_async(self.schedQueue, ^{
+                            if (task.state != LHTaskStateRunning) return;
+                            if (size > 0) {
+                                task.totalSize = size;
+                                task.supportsRange = ranges;
+                            }
+                            [self prepareJobForTask:task resume:NO];
+                        });
+                    }];
+                    return;
+                }
+                [self retryPiece:job index:idx after:0.4];
+            });
+        });
     });
 }
 

@@ -8,6 +8,7 @@
 //
 
 #import "LHPanLogin.h"
+#import "LHLog.h"
 #import "LHUI.h"
 #import <WebKit/WebKit.h>
 #import <Security/Security.h>
@@ -1199,6 +1200,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
             BOOL ok = [LHPanKit cookies:cookies storage:storage matchProfile:self.profile];
             if (!ok) {
+                LHLogD(@"登录", @"%@ 暂未匹配到登录态（cookie %lu 个）", self.providerId, (unsigned long)cookies.count);
                 if (notifyIfEmpty) {
                     [LHTools toast:@"还没检测到登录\n请在页面里完成登录后再关闭"];
                 }
@@ -1241,6 +1243,9 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     [self.poller invalidate];
     self.poller = nil;
     [LHPanKit saveCredential:cred forProvider:self.providerId];
+    LHLogI(@"登录", @"%@ 登录态已保存 · %@ · cookie %luB · token %@", self.providerId,
+           cred.nickname.length ? cred.nickname : @"账号", (unsigned long)cred.cookie.length,
+           cred.token.length ? @"有" : @"无");
 
     NSString *who = cred.nickname.length ? cred.nickname : @"账号";
     self.statusLabel.text = [NSString stringWithFormat:@"已登录 · %@，正在返回…", who];
@@ -1306,6 +1311,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     if (self.finished) return;
+    LHLogI(@"登录", @"%@ 页面加载完成 %@", self.providerId, [LHLog summaryForURL:webView.URL.absoluteString]);
 
     // 夸克 / UC 的手机 UA 会被 302 到「立即下载」推广页（h5.sm.cn / mobile-entry）。
     // 这不是登录页，检测到就自动切桌面版重新加载，用户不用自己找按钮。
@@ -1317,6 +1323,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
                  || [landed containsString:@"w.115.com"]
                  || [landed containsString:@"cloud.huawei.com/wap"];
     if (promo && !self.desktopUA && !self.autoSwitched) {
+        LHLogW(@"登录", @"%@ 落到推广页 %@，自动切桌面版", self.providerId, landed);
         self.autoSwitched = YES;
         self.desktopUA = YES;
         [self.desktopButton setTitle:@"手机版" forState:UIControlStateNormal];
@@ -1354,6 +1361,8 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
         [webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:home]]];
         return;
     }
+    LHLogE(@"登录", @"%@ 页面加载失败 %@：%@", self.providerId,
+           [LHLog summaryForURL:webView.URL.absoluteString], error.localizedDescription ?: @"网络问题");
     self.statusLabel.text = [NSString stringWithFormat:@"页面加载失败：%@，可点右上桌面版重试", error.localizedDescription ?: @"网络问题"];
 }
 

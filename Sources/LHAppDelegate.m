@@ -3,6 +3,7 @@
 #import "LHPanCenter.h"
 #import "LHUIDiscover.h"
 #import "LHSearchKit.h"
+#import "LHLog.h"
 
 @interface LHAppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -11,6 +12,8 @@
 @implementation LHAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    // 日志最先起：后面任何一步崩了都能留下记录
+    [LHLog setup];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.backgroundColor = [LHTheme bg];
     [LHTheme bindWindow:self.window];
@@ -48,6 +51,14 @@
                        options:UIViewAnimationOptionTransitionCrossDissolve
                     animations:^{ win.rootViewController = root; }
                     completion:nil];
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application {
+    [LHLog flush];
+}
+
+- (void)applicationWillTerminate:(UIApplication *)application {
+    [LHLog markCleanExit];
 }
 
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {

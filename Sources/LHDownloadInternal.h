@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) double speed;
 /// 连续多少个采样周期没收到新字节（中途卡死检测）
 @property (nonatomic, assign) NSInteger stalls;
+/// 响应是 4xx/5xx：错误页的字节不能写进文件，只留一小段给日志
+@property (nonatomic, assign) BOOL httpError;
+@property (nonatomic, strong, nullable) NSMutableData *errorBody;
 @property (nonatomic, strong) LHTask *task;
 @property (nonatomic, strong) id job;
 @end
@@ -73,6 +76,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger preempts;
 /// 累计剔除次数，同上
 @property (nonatomic, assign) NSInteger sheds;
+/// 触发风控（401/403/410/412）后的收敛模式：少连接 + 错峰，避免越撞越封
+@property (nonatomic, assign) BOOL calm;
+@property (nonatomic, assign) NSInteger authErrors;
+/// 收敛模式下的连接上限（默认 48）
+@property (nonatomic, assign) NSInteger maxTarget;
+/// 上一次发起连接的时间，用于错峰
+@property (nonatomic, assign) CFTimeInterval lastLaunch;
+@property (nonatomic, assign) BOOL staggerScheduled;
+/// 已经重新签过一次直链
+@property (nonatomic, assign) BOOL refreshed;
+/// 是否记录过首条响应（避免每片都刷日志）
+@property (nonatomic, assign) BOOL loggedFirstResponse;
 @end
 
 @interface LHDownloadManager () <NSURLSessionDataDelegate, NSURLSessionTaskDelegate>

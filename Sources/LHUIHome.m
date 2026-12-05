@@ -1498,7 +1498,14 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
         }
         NSMutableDictionary *h = [headers mutableCopy] ?: [NSMutableDictionary dictionary];
         for (NSString *k in session.headers) if (!h[k]) h[k] = session.headers[k];
-        [[LHDownloadManager shared] enqueueURL:url headers:h title:entry.name fileName:entry.name];
+        LHTask *task = [[LHDownloadManager shared] enqueueURL:url headers:h title:entry.name fileName:entry.name];
+        // 直链过期时自动重签一次，任务不用重新解析
+        LHPanProvider *p = provider;
+        LHPanSession *sess = session;
+        LHPanEntry *en = entry;
+        task.linkRefresher = ^(void (^done)(NSString *, NSDictionary *, NSString *)) {
+            [p resolveDownload:en session:sess completion:done];
+        };
         [LHTools toast:@"已加入下载"];
     }];
 }
