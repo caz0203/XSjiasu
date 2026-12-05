@@ -11,8 +11,8 @@
 | 包名 | `com.shilian.linkharvest` |
 | 版本 | 3.9.3 (33) |
 | 最低系统 | iOS 16.0，arm64 |
-| 安装包 | `FileDownloadAssistant-3.9.3-ios16.ipa` · 914 KB |
-| SHA-256 | `c3d48f203ab808d54e6861b7f2fc9f4810b636aafb8cf94b855b7c32a191eed5` |
+| 安装包 | `FileDownloadAssistant-3.9.3-ios16.ipa` · 915 KB |
+| SHA-256 | `a318562ffe372bf77232cb69ee33bba285debebae1d98529a82a9b3c86d9ce3f` |
 | 体积 | 纯 Objective-C + 系统框架，无第三方二进制 |
 | 安装方式 | TrollStore 巨魔 / 证书签名（Sideloadly、Esign、AltStore、爱思） |
 | 作者 | 小帅 · 57844458@qq.com |
@@ -61,6 +61,8 @@ body{"error":"unauthenticated","error_description":"帐号认证失败，请重�
 1. **迅雷走标准 OAuth 续期**（参考开源实现 `gitee.com/tua123/pan-sdk` 的 `driver/xunlei/token.go`）：登录时把 `refresh_token` 一并存进 Keychain，过期时 `POST https://xluser-ssl.xunlei.com/v1/auth/token`，body 只有 `client_id` / `grant_type=refresh_token` / `refresh_token`，一次往返就换到新的 `access_token`；如果服务端轮换了 `refresh_token`，新值会立刻写回，避免下次续不上。这条路 1–2 秒完成，不打开任何页面。
 2. **其它网盘 / refresh 失败时走网页静默续期**：App 里有一个不可见的 4pt WKWebView，加载网盘首页后由**网页自己的 JS** 完成刷新，App 只把新的 `Authorization` / Cookie 抄回来存进 Keychain。平台认可这次刷新，所以不需要你再扫码。
 
+除了提前续期，还加了一层兜底：**任何网盘只要在解析或取链时报「登录失效 / 认证失败」**，App 会自动续期一次并重试原请求，不需要你退出重进。夸克、百度、天翼、115、123、UC 覆盖的是同一套逻辑。
+
 只有一种情况仍然要重新登录：**平台自己把刷新令牌也作废了**（改密码、退出所有设备、风控冻结、长期不用）。这时 App 会在网盘页显示「登录已过期 · 点此重新登录」，而不是继续假装已登录。
 
 ### 4. 顺手修掉的
@@ -72,8 +74,8 @@ body{"error":"unauthenticated","error_description":"帐号认证失败，请重�
 ### 版本信息
 
 - 版本：**3.9.3 (33)**，iOS 16.0+ / arm64
-- 安装包：`FileDownloadAssistant-3.9.3-ios16.ipa` · 914 KB
-- SHA-256：`c3d48f203ab808d54e6861b7f2fc9f4810b636aafb8cf94b855b7c32a191eed5`
+- 安装包：`FileDownloadAssistant-3.9.3-ios16.ipa` · 915 KB
+- SHA-256：`a318562ffe372bf77232cb69ee33bba285debebae1d98529a82a9b3c86d9ce3f`
 
 ---
 

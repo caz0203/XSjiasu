@@ -101,6 +101,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 登录态是否已过期（JWT 的 exp 已过，且 Cookie 里也没有可用的备用令牌）
 + (BOOL)tokenExpiredForProvider:(NSString *)providerId;
 
+/// 错误文案是否属于「登录失效」。用于续期后自动重试一次。
++ (BOOL)isAuthFailureText:(NSString *)text;
+
 /// 登录态是否在 12 小时内到期。用来提前续期，避免用户正好在过期那一刻失败。
 + (BOOL)credentialExpiringSoonForProvider:(NSString *)providerId;
 

@@ -387,17 +387,40 @@ static void LHPanResolveRedirect(NSString *url, NSDictionary *headers, void (^do
 - (void)resolveDownloadFresh:(LHPanEntry *)entry
                      session:(LHPanSession *)session
                   completion:(void (^)(NSString *, NSDictionary *, NSString *))completion {
+    [self resolveDownloadFresh:entry session:session renewed:NO completion:completion];
+}
+
+- (void)resolveDownloadFresh:(LHPanEntry *)entry
+                     session:(LHPanSession *)session
+                     renewed:(BOOL)renewed
+                  completion:(void (^)(NSString *, NSDictionary *, NSString *))completion {
     NSString *pid = [[self class] providerId];
-    if ([LHPanKit tokenExpiredForProvider:pid]) {
+
+    // 已过期：先续期再取链，否则一定 401
+    if (!renewed && [LHPanKit tokenExpiredForProvider:pid]) {
         [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
-            [self resolveDownload:entry session:session completion:completion];
+            [self refreshSessionAuth:session];
+            [self resolveDownloadFresh:entry session:session renewed:YES completion:completion];
         }];
         return;
     }
-    if ([LHPanKit credentialExpiringSoonForProvider:pid]) {
+    // 只是快到期：后台续，不挡这次点击
+    if (!renewed && [LHPanKit credentialExpiringSoonForProvider:pid]) {
         [LHPanKit renewCredentialForProvider:pid completion:nil];
     }
-    [self resolveDownload:entry session:session completion:completion];
+
+    [self resolveDownload:entry session:session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
+        // 其它网盘常见的「登录态失效但没到 exp」：续期一次再重试，用户无感
+        if (!renewed && error.length && [LHPanKit isAuthFailureText:error]) {
+            LHLogW(@"网盘", @"%@ 取链报登录失效，静默续期后重试：%@", pid, error);
+            [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
+                [self refreshSessionAuth:session];
+                [self resolveDownloadFresh:entry session:session renewed:YES completion:completion];
+            }];
+            return;
+        }
+        completion(url, headers, error);
+    }];
 }
 
 - (NSString *)loginHintForError:(NSString *)error { return nil; }
@@ -3161,6 +3184,20 @@ static BOOL LHPanXLAuthError(NSString *error) {
         if (e2 == 0 || e2 + 30 >= now) return NO;
     }
     return YES;
+}
+
+/// 各平台的「登录失效」文案不一样：迅雷是 unauthenticated，百度是「请先登录」，
+/// 夸克是「登录态失效」，123 是 code 401。这里只看关键词，命中才触发续期重试。
++ (BOOL)isAuthFailureText:(NSString *)text {
+    if (text.length == 0) return NO;
+    NSString *s = text.lowercaseString;
+    NSArray<NSString *> *keys = @[@"401", @"403", @"unauthorized", @"unauthenticated",
+                                  @"登录态", @"登录已过期", @"登录过期", @"未登录",
+                                  @"请先登录", @"请重新登录", @"认证失败", @"鉴权",
+                                  @"token is expired", @"invalid_grant", @"invalid token",
+                                  @"access token", @"authorization"];
+    for (NSString *k in keys) if ([s containsString:k]) return YES;
+    return NO;
 }
 
 + (BOOL)credentialExpiringSoonForProvider:(NSString *)providerId {

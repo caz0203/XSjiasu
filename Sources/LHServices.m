@@ -1,4 +1,5 @@
 #import "LHServices.h"
+#import "LHLog.h"
 #import "LHDownload.h"
 #import "LHPanKit.h"
 
@@ -345,7 +346,7 @@ static NSString *LHTitleFromHTML(NSString *html) {
 #pragma mark - 统一解析
 
 @interface LHResolver ()
-+ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider completion:(LHResolveBlock)completion;
++ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider retried:(BOOL)retried completion:(LHResolveBlock)completion;
 + (void)resolveURLUncached:(NSString *)raw completion:(LHResolveBlock)completion;
 + (nullable LHResolvedItem *)cachedResolveForURL:(NSString *)url;
 + (void)storeResolve:(LHResolvedItem *)item forURL:(NSString *)url;
@@ -461,19 +462,31 @@ static const NSTimeInterval kLHResolveTTL = 120;
     // 登录态过期时先静默续一次：否则迅雷这类平台会直接 401，看起来像「分享打不开」
     if ([LHPanKit tokenExpiredForProvider:pid]) {
         [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
-            [self resolvePanShareNow:url provider:provider completion:completion];
+            [self resolvePanShareNow:url provider:provider retried:NO completion:completion];
         }];
         return;
     }
     if ([LHPanKit credentialExpiringSoonForProvider:pid]) {
         [LHPanKit renewCredentialForProvider:pid completion:nil];   // 后台续，不挡这次解析
     }
-    [self resolvePanShareNow:url provider:provider completion:completion];
+    [self resolvePanShareNow:url provider:provider retried:NO completion:completion];
 }
 
-+ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider completion:(LHResolveBlock)completion {
++ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider retried:(BOOL)retried completion:(LHResolveBlock)completion {
     [provider openShare:url completion:^(LHPanSession *session, NSString *error) {
-        if (!session) { completion(nil, error ?: @"网盘解析失败"); return; }
+        if (!session) {
+            // 其它网盘的「登录失效」也走一次静默续期再重试，不用重新扫码
+            NSString *pid = [[provider class] providerId];
+            if (!retried && [LHPanKit isAuthFailureText:error]) {
+                LHLogW(@"网盘", @"%@ 解析报登录失效，静默续期后重试：%@", pid, error ?: @"");
+                [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
+                    [self resolvePanShareNow:url provider:provider retried:YES completion:completion];
+                }];
+                return;
+            }
+            completion(nil, error ?: @"网盘解析失败");
+            return;
+        }
 
         LHResolvedItem *item = [LHResolvedItem itemWithKind:LHLinkKindCloud URL:url];
         item.platform = session.platform;
