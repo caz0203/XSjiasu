@@ -410,6 +410,17 @@ static const NSTimeInterval kLHProbeTTL = 300;
         else [self startHLS:task];
         return;
     }
+    // 412 / 403 的错误页只有几百字节，旧版会把它当成文件大小存下来。
+    // 这种任务续传时会被 ftruncate 成 262 字节，把已下的内容一起截掉：
+    // 一个字节都还没下，就直接作废旧尺寸、清掉探测缓存，重新探一次。
+    if (task.received == 0 && task.totalSize > 0 && task.totalSize < 4096) {
+        LHLogW(@"下载", @"%@ 记录的大小只有 %lld B，像是错误页，重新探测",
+               task.title, task.totalSize);
+        task.totalSize = 0;
+        task.supportsRange = NO;
+        task.segments = [NSMutableArray array];
+        [self invalidateProbeForURL:task.urlString];
+    }
     if (task.segments.count && task.totalSize > 0) {
         dispatch_async(self.schedQueue, ^{ [self prepareJobForTask:task resume:YES]; });
     } else {
