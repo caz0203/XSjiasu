@@ -189,9 +189,9 @@ NSString *const LHDownloadDidUpdateNotification = @"LHDownloadDidUpdateNotificat
     _bgTask = UIBackgroundTaskInvalid;
 
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
-    // 单机 64 连接：服务端按连接限速时，多连接才能把带宽吃满
-    cfg.HTTPMaximumConnectionsPerHost = 64;
-    cfg.timeoutIntervalForRequest = 20;
+    // 单机 96 连接：48 线程 × 并行文件数，服务端按连接限速时才吃得满带宽
+    cfg.HTTPMaximumConnectionsPerHost = 96;
+    cfg.timeoutIntervalForRequest = 30;
     cfg.timeoutIntervalForResource = 86400;
     cfg.allowsCellularAccess = ![[LHStore shared] wifiOnly];
     cfg.HTTPCookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];

@@ -281,6 +281,8 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
 @property (nonatomic, strong) UIBarButtonItem *sortItem;
 
 @property (nonatomic, strong) UIView *sortBar;
+@property (nonatomic, strong) UIView *loginBar;
+@property (nonatomic, strong) NSLayoutConstraint *loginBarHeight;
 @property (nonatomic, strong) UILabel *sortLabel;
 @property (nonatomic, strong) UILabel *sortCount;
 @property (nonatomic, assign) LHPanSortField sortField;
@@ -341,6 +343,8 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     [self loadSortPreference];
     [self buildSortBar];
 
+    [self buildLoginBar];
+
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.table.backgroundColor = UIColor.clearColor;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -356,7 +360,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     self.table.refreshControl = rc;
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.table.topAnchor constraintEqualToAnchor:self.sortBar.bottomAnchor],
+        [self.table.topAnchor constraintEqualToAnchor:self.loginBar.bottomAnchor],
         [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
     // 目录列表与排序条收在同一条居中列里，iPad 上不会横跨整屏。
@@ -382,6 +386,11 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
                                                object:nil];
 
     [self loadFolder];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshLoginBar];
 }
 
 - (void)dealloc {
@@ -502,6 +511,84 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
     [d setInteger:self.sortField forKey:LHPanSortFieldKey];
     [d setBool:self.sortDescending forKey:LHPanSortDescKey];
     [d setBool:self.folderFirst forKey:LHPanSortFolderFirstKey];
+}
+
+/// 没登录时给一条能点的提示：很多平台的匿名浏览能用，但下载大文件要账号。
+/// 之前只有出错后才在空态里出现「去登录」，用户找不到入口。
+- (void)buildLoginBar {
+    UIView *bar = [UIView new];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    bar.backgroundColor = [LHTheme fill];
+    bar.layer.cornerRadius = 12;
+    bar.layer.cornerCurve = kCACornerCurveContinuous;
+    [self.view addSubview:bar];
+    self.loginBar = bar;
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[LHTheme symbol:@"person.crop.circle.badge.exclamationmark" size:16 color:[LHTheme accent]]];
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [bar addSubview:icon];
+
+    UILabel *text = [LHTheme label:@"未登录 · 匿名可浏览，下载大文件需登录" font:[LHTheme f:11.5 w:UIFontWeightRegular] color:[LHTheme textDim]];
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+    text.lineBreakMode = NSLineBreakByTruncatingTail;
+    [bar addSubview:text];
+
+    UIButton *go = [UIButton buttonWithType:UIButtonTypeSystem];
+    go.translatesAutoresizingMaskIntoConstraints = NO;
+    [go setTitle:@"登录" forState:UIControlStateNormal];
+    go.titleLabel.font = [LHTheme f:12 w:UIFontWeightSemibold];
+    [go setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    go.backgroundColor = [LHTheme accent];
+    go.layer.cornerRadius = 14;
+    go.layer.cornerCurve = kCACornerCurveContinuous;
+    [go addTarget:self action:@selector(loginTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:go];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.topAnchor constraintEqualToAnchor:self.sortBar.bottomAnchor constant:2],
+        [icon.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],
+        [icon.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:17],
+        [icon.heightAnchor constraintEqualToConstant:17],
+        [text.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:7],
+        [text.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [text.trailingAnchor constraintLessThanOrEqualToAnchor:go.leadingAnchor constant:-8],
+        [go.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-8],
+        [go.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [go.widthAnchor constraintEqualToConstant:58],
+        [go.heightAnchor constraintEqualToConstant:28]
+    ]];
+    [LHUIStyle pinColumn:bar to:self.view inset:12 maxWidth:[LHUIStyle contentMaxWidth] + 24];
+
+    self.loginBarHeight = [bar.heightAnchor constraintEqualToConstant:46];
+    self.loginBarHeight.active = YES;
+    bar.hidden = [LHPanKit isLoggedIn:self.session.providerId];
+    if (bar.hidden) self.loginBarHeight.constant = 0;
+}
+
+- (void)refreshLoginBar {
+    if (!self.loginBar) return;
+    BOOL logged = [LHPanKit isLoggedIn:self.session.providerId];
+    self.loginBar.hidden = logged;
+    self.loginBarHeight.constant = logged ? 0 : 46;
+}
+
+- (void)loginTapped {
+    NSString *pid = self.session.providerId ?: @"";
+    __weak typeof(self) weakSelf = self;
+    [LHPanLoginController presentForProvider:pid from:self completion:^(BOOL ok, NSString *nickname) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !ok) return;
+        [LHPanKit healCredentialFromWebForProvider:pid completion:^(LHPanCredential *cred) {
+            __strong typeof(weakSelf) self2 = weakSelf;
+            if (!self2) return;
+            [self2 refreshLoginBar];
+            [self2.provider refreshSessionAuth:self2.session];
+            [self2 loadFolder];
+            [LHTools toast:nickname.length ? [NSString stringWithFormat:@"已登录 %@", nickname] : @"已登录"];
+        }];
+    }];
 }
 
 - (void)buildSortBar {

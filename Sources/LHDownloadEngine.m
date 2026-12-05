@@ -61,12 +61,13 @@ static char kLHProbeHeadersKey;
 
 - (long long)pieceSizeForTotal:(long long)total connections:(NSInteger)n {
     if (total <= 0) return 8 * 1024 * 1024;
-    // 每条连接约 12 片：片太多请求开销大，片太少尾部会剩一条连接收尾
-    long long want = total / (MAX(1, n) * 12);
-    long long piece = MAX(128 * 1024LL, MIN(8 * 1024 * 1024LL, want));
-    // 最多 4096 片，免得小片把内存和调度撑爆
-    if (piece > 0 && total / piece > 4096) piece = (total + 4095) / 4096;
-    return MAX(128 * 1024LL, piece);
+    // 每条连接约 10 片：比原来 12 片多留一点余量，先跑完的连接能继续领活，
+    // 不会被最后一条慢连接拖住尾巴。片太小则请求开销上来，所以下限 256KB。
+    long long want = total / (MAX(1, n) * 10);
+    long long piece = MAX(256 * 1024LL, MIN(16 * 1024 * 1024LL, want));
+    // 最多 8192 片，兼顾 48 线程与超大文件
+    if (piece > 0 && total / piece > 8192) piece = (total + 8191) / 8192;
+    return MAX(256 * 1024LL, piece);
 }
 
 - (void)buildPiecesForJob:(LHJob *)job {
@@ -164,7 +165,7 @@ static char kLHProbeHeadersKey;
         job.singleStream = YES;
     }
 
-    NSInteger base = MAX(1, MIN((NSInteger)[LHStore shared].segmentCount, 32));
+    NSInteger base = MAX(1, MIN((NSInteger)[LHStore shared].segmentCount, 48));
     job.baseTarget = base;
     NSInteger remaining = 0;
     for (LHSegment *s in job.pieces) if (![s finished]) remaining++;
@@ -267,7 +268,7 @@ static char kLHProbeHeadersKey;
     LHPieceConn *c = [LHPieceConn new];
     c.offset = from;
     c.flushed = from;
-    c.pending = [NSMutableData dataWithCapacity:256 * 1024];
+    c.pending = [NSMutableData dataWithCapacity:512 * 1024];
     c.remaining = job.singleStream ? LLONG_MAX : (to - from + 1);
     c.pieceIndex = idx;
     c.task = task;
@@ -372,7 +373,7 @@ static char kLHProbeHeadersKey;
 - (void)adaptiveTick {
     dispatch_async(self.schedQueue, ^{
         LHStore *store = [LHStore shared];
-        NSInteger base = MAX(1, MIN((NSInteger)store.segmentCount, 32));
+        NSInteger base = MAX(1, MIN((NSInteger)store.segmentCount, 48));
         BOOL smart = store.smartBoost;
         CFTimeInterval now = CACurrentMediaTime();
         for (NSString *tid in [self.jobs allKeys]) {
@@ -382,11 +383,13 @@ static char kLHProbeHeadersKey;
             double delta = MAX(0, (double)task.received - job.lastBytes);
             job.lastBytes = task.received;
 
-            if (smart && job.active >= job.target && job.target < 32 && job.target < base + 16) {
+            // 起步 24 条，网速还在涨就每 2 秒再加 6 条，最多加到 base+24（上限 48）。
+            // 多连接限速的网盘上，这一段爬坡决定了能不能吃满带宽。
+            if (smart && job.active >= job.target && job.target < 48 && job.target < base + 24) {
                 BOOL improving = delta > job.lastSpeed * 1.03 && delta > 512 * 1024;
                 job.boostStreak = improving ? job.boostStreak + 1 : 0;
                 if (job.boostStreak >= 2) {
-                    job.target = MIN(32, MIN(base + 16, job.target + 4));
+                    job.target = MIN(48, MIN(base + 24, job.target + 6));
                     job.boostStreak = 0;
                     [self pumpJob:job];
                 }
@@ -620,13 +623,14 @@ static char kLHProbeHeadersKey;
         if (job.ttfb <= 0) job.ttfb = MAX(0.05, first);
     }
 
-    // 攒够 256KB 再落盘：高速时 pwrite 次数降到 1/8，CPU 和锁竞争都省下来
+    // 攒够 512KB 再落盘：50MB/s 时 pwrite 次数从每秒几百次降到几十次，
+    // 代理队列（单线程）不会被写盘小包堵住。
     if (n == (long long)data.length) {
         [c.pending appendData:data];
     } else {
         [c.pending appendData:[data subdataWithRange:NSMakeRange(0, (NSUInteger)n)]];
     }
-    if (c.pending.length >= 256 * 1024) {
+    if (c.pending.length >= 512 * 1024) {
         [job.writer write:c.pending at:c.flushed];
         c.flushed += (long long)c.pending.length;
         [c.pending setLength:0];

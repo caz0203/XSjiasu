@@ -39,7 +39,7 @@ static NSString *LHSanitizeSubdir(NSString *raw) {
 
 - (NSInteger)segmentCount {
     NSInteger v = [[self d] integerForKey:@"segmentCount"];
-    return v <= 0 ? 16 : MIN(MAX(v, 1), 32);
+    return v <= 0 ? 24 : MIN(MAX(v, 1), 48);
 }
 - (void)setSegmentCount:(NSInteger)segmentCount { [[self d] setInteger:segmentCount forKey:@"segmentCount"]; }
 

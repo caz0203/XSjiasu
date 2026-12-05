@@ -12,6 +12,10 @@
 #import <WebKit/WebKit.h>
 #import <Security/Security.h>
 
+/// 夸克 / UC 的手机 UA 会被 302 到 App 下载推广页（h5.sm.cn），
+/// 官方登录框只在桌面版网页里。这里统一用桌面 Chrome UA。
+static NSString * const kLHLoginDesktopUA = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
 #pragma mark - 凭据模型
 
 @implementation LHPanCredential
@@ -179,6 +183,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
         @{@"id": @"quark", @"name": @"夸克网盘", @"icon": @"bolt.horizontal.circle.fill", @"tint": @0x3A9BF0,
           @"loginURL": @"https://pan.quark.cn/",
           @"homeURL": @"https://pan.quark.cn/",
+          @"preferDesktop": @YES,   // 手机 UA 会跳 App 推广页，桌面版才有登录框
           @"hosts": @[@"quark.cn"],
           @"cookieNames": @[@"__puus", @"__pus"],
           @"storageKeys": @[@"user_info", @"userInfo"],
@@ -187,6 +192,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
         @{@"id": @"uc", @"name": @"UC 网盘", @"icon": @"safari.fill", @"tint": @0xF2833C,
           @"loginURL": @"https://drive.uc.cn/",
           @"homeURL": @"https://drive.uc.cn/",
+          @"preferDesktop": @YES,   // 同夸克，手机 UA 会跳推广页
           @"hosts": @[@"uc.cn"],
           @"cookieNames": @[@"__puus", @"__pus"],
           @"storageKeys": @[@"user_info", @"userInfo"],
@@ -203,6 +209,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
         @{@"id": @"tianyi", @"name": @"天翼云盘", @"icon": @"cloud.sun.fill", @"tint": @0x2E86DE,
           @"loginURL": @"https://cloud.189.cn/web/login.html",
           @"homeURL": @"https://cloud.189.cn/web/main/",
+          @"preferDesktop": @YES,   // 手机 UA 会落到「打开客户端 / 进入网页版」的引导页
           @"hosts": @[@"189.cn"],
           @"cookieNames": @[@"COOKIE_LOGIN_USER", @"COOKIE_LOGIN_USE"],
           @"storageKeys": @[@"userInfo", @"loginName"],
@@ -239,6 +246,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
           @"group": @"more", @"cap": @"web",
           @"loginURL": @"https://115.com/",
           @"homeURL": @"https://115.com/",
+          @"preferDesktop": @YES,   // 手机 UA 打开的是官网推广页，没有登录入口
           @"hosts": @[@"115.com", @"115cdn.com"],
           @"cookieNames": @[@"UID", @"CID", @"SEID", @"KID"],
           @"storageKeys": @[@"user_id"],
@@ -257,6 +265,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
           @"group": @"more", @"cap": @"web",
           @"loginURL": @"https://cloud.huawei.com/",
           @"homeURL": @"https://cloud.huawei.com/",
+          @"preferDesktop": @YES,   // 登录表单在桌面版 CAS iframe 里，手机版只给语言选择
           @"hosts": @[@"huawei.com"],
           @"cookieNames": @[@"sessionid", @"userid"],
           @"storageKeys": @[@"userInfo"],
@@ -273,8 +282,9 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
         @{@"id": @"pikpak", @"name": @"PikPak", @"icon": @"paperplane.fill", @"tint": @0x1F8EFA,
           @"group": @"more", @"cap": @"web",
-          @"loginURL": @"https://mypikpak.com/",
-          @"homeURL": @"https://mypikpak.com/",
+          @"loginURL": @"https://mypikpak.com/drive/login",
+          @"homeURL": @"https://mypikpak.com/drive",
+          @"preferDesktop": @YES,
           @"hosts": @[@"mypikpak.com", @"pikpak.com"],
           @"cookieNames": @[@"pikpak_session"],
           @"storageKeys": @[@"access_token", @"refresh_token"],
@@ -803,6 +813,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 @property (nonatomic, assign) BOOL harvesting;
 @property (nonatomic, assign) BOOL finished;      // 已保存并回调
 @property (nonatomic, assign) BOOL desktopUA;
+@property (nonatomic, assign) BOOL autoSwitched;      // 已经从推广页自动切到桌面版
 @property (nonatomic, assign) BOOL triedFallback;
 @property (nonatomic, assign) NSInteger authRetryCount;  // 迅雷：等页面发 API 再抄 Authorization，最多试 3 次
 @property (nonatomic, strong) CAGradientLayer *glowLayer;
@@ -829,6 +840,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     if ((self = [super init])) {
         _providerId = [providerId copy];
         _profile = [LHPanKit loginProfileForProvider:providerId];
+        _desktopUA = [_profile[@"preferDesktop"] boolValue];
     }
     return self;
 }
@@ -946,6 +958,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     self.desktopButton.layer.cornerRadius = 14;
     self.desktopButton.layer.cornerCurve = kCACornerCurveContinuous;
     [self.desktopButton addTarget:self action:@selector(toggleDesktop) forControlEvents:UIControlEventTouchUpInside];
+    if (self.desktopUA) [self.desktopButton setTitle:@"手机版" forState:UIControlStateNormal];
     [header.contentView addSubview:self.desktopButton];
 
     // 进度条：贴在玻璃条下沿，用品牌色
@@ -1112,6 +1125,9 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     NSString *url = self.profile[@"loginURL"];
     if (url.length == 0) return;
     self.triedFallback = NO;
+    // 每次加载都重设，toggleDesktop 只负责改状态
+    self.web.customUserAgent = self.desktopUA ? kLHLoginDesktopUA : nil;
+    if (self.desktopUA) self.statusLabel.text = @"桌面版登录页 · 可直接扫码";
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:url]
                                          cachePolicy:NSURLRequestUseProtocolCachePolicy
                                      timeoutInterval:25];
@@ -1128,7 +1144,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 - (void)toggleDesktop {
     self.desktopUA = !self.desktopUA;
     if (self.desktopUA) {
-        self.web.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+        self.web.customUserAgent = kLHLoginDesktopUA;
         [self.desktopButton setTitle:@"手机版" forState:UIControlStateNormal];
         self.statusLabel.text = @"已切到桌面版，可扫码登录";
     } else {
@@ -1290,6 +1306,26 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     if (self.finished) return;
+
+    // 夸克 / UC 的手机 UA 会被 302 到「立即下载」推广页（h5.sm.cn / mobile-entry）。
+    // 这不是登录页，检测到就自动切桌面版重新加载，用户不用自己找按钮。
+    NSString *landed = webView.URL.absoluteString.lowercaseString ?: @"";
+    BOOL promo = [landed containsString:@"h5.sm.cn"] || [landed containsString:@"mobile-entry"]
+                 || [landed containsString:@"app.quark.cn"] || [landed containsString:@"download.html"]
+                 || [landed containsString:@"broccoli.uc.cn"]
+                 || [landed containsString:@"h5.cloud.189.cn"]
+                 || [landed containsString:@"w.115.com"]
+                 || [landed containsString:@"cloud.huawei.com/wap"];
+    if (promo && !self.desktopUA && !self.autoSwitched) {
+        self.autoSwitched = YES;
+        self.desktopUA = YES;
+        [self.desktopButton setTitle:@"手机版" forState:UIControlStateNormal];
+        self.statusLabel.text = @"已切到桌面版登录页…";
+        [LHTools toast:@"这个平台手机上只给下载页，已切桌面版登录"];
+        [self loadLoginPage];
+        return;
+    }
+
     self.statusLabel.text = @"登录完成后会自动保存，无需手动复制 Cookie";
 
     // 桌面版网页按 1024 宽布局，手机屏上缩到一屏，二维码才看得全
@@ -1299,6 +1335,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
                         "(document.head||document.documentElement).appendChild(m)}"
                         "m.setAttribute('content','width=1024, initial-scale=0.38, maximum-scale=3, user-scalable=yes');})()";
         [webView evaluateJavaScript:js completionHandler:nil];
+
     }
     [self harvest:NO];
 }

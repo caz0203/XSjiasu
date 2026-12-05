@@ -406,8 +406,8 @@ static UIImage *LHSettingIcon(NSString *symbol, UIColor *color) {
     LHStore *store = [LHStore shared];
 
     if ([sid isEqualToString:@"segments"]) {
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"并发线程" message:@"线程越多，多连接限速的服务器上越快，但会占用更多内存与流量。建议先 16，跑不满再调到 24 / 32。" preferredStyle:UIAlertControllerStyleActionSheet];
-        NSArray *opts = @[@[@8, @"8 线程 · 省电"], @[@16, @"16 线程 · 推荐"], @[@24, @"24 线程 · 极速"], @[@32, @"32 线程 · 极限"]];
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"并发线程" message:@"线程越多，多连接限速的服务器上越快，但会占用更多内存与流量。默认 24；网盘直链大多按连接限速，觉得没跑满可以拉到 32 / 48。" preferredStyle:UIAlertControllerStyleActionSheet];
+        NSArray *opts = @[@[@8, @"8 线程 · 省电"], @[@16, @"16 线程 · 均衡"], @[@24, @"24 线程 · 推荐"], @[@32, @"32 线程 · 极速"], @[@48, @"48 线程 · 极限"]];
         for (NSArray *o in opts) {
             NSString *title = [NSString stringWithFormat:@"%@%@", o[1], [store segmentCount] == [o[0] integerValue] ? @"  ✓" : @""];
             [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
