@@ -66,6 +66,11 @@ typedef NS_ENUM(NSInteger, LHLinkKind) {
 + (NSString *)mediaKindOfURL:(NSString *)url;
 + (NSString *)encodeURIComponent:(NSString *)text;
 + (NSString *)queryValue:(NSString *)key inURL:(NSString *)url;
+/// 分享链接里的 ID 片段统一提取（prefixes 形如 @[@"/s/", @"/share/"]）。
+/// 各网盘 ID 字符集并不一致：迅雷是 `VP7turIC-WaOtGYO1RDkSk3gA1` 这种带 `-` 的，
+/// 百度/123/夸克会混入 `_` 或 `-`。按平台各写一套 [A-Za-z0-9]+ 会把 ID 截断，
+/// 服务端只会回「share_id invalid / 分享不存在」，很难看出是本地正则的问题。
++ (NSString *)shareTokenInURL:(NSString *)url after:(NSArray<NSString *> *)prefixes;
 + (NSString *)md5:(NSString *)text;
 + (void)toast:(NSString *)message;
 + (void)haptic;

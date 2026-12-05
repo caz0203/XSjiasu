@@ -176,6 +176,26 @@
     return [text stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: text;
 }
 
++ (NSString *)shareTokenInURL:(NSString *)url after:(NSArray<NSString *> *)prefixes {
+    if (url.length == 0) return @"";
+    // URL 里可能带 # 或 ? 后缀，也可能整段是「链接 + 提取码:ab12」的粘贴文本；
+    // 只认 path 段，遇到分隔符自然停下。
+    for (NSString *prefix in prefixes) {
+        if (prefix.length == 0) continue;
+        NSMutableString *quoted = [prefix mutableCopy];
+        [quoted replaceOccurrencesOfString:@"?" withString:@"\\?" options:0
+                                     range:NSMakeRange(0, quoted.length)];
+        NSString *pattern = [NSString stringWithFormat:@"%@([A-Za-z0-9_-]+)", quoted];
+        NSString *v = [self firstMatch:pattern in:url group:1];
+        if (v.length == 0) continue;
+        // /s/abc-?pwd=1234 这种尾随分隔符不属于 ID
+        v = [v stringByTrimmingCharactersInSet:
+             [NSCharacterSet characterSetWithCharactersInString:@"-_"]];
+        if (v.length) return v;
+    }
+    return @"";
+}
+
 + (NSString *)queryValue:(NSString *)key inURL:(NSString *)url {
     NSURLComponents *c = [NSURLComponents componentsWithString:url];
     for (NSURLQueryItem *q in c.queryItems) if ([q.name isEqualToString:key]) return q.value ?: @"";

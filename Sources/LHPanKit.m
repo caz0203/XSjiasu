@@ -63,25 +63,36 @@ static BOOL LHPanBool(id v) {
 
 /// 从 JWT 里读 exp。迅雷的 access_token 是标准 JWT，过期后服务端不会降级成
 /// 匿名访问，而是整条请求 401；所以必须在发请求前就认出来，不能等撞墙。
-static NSTimeInterval LHPanJWTExpiry(NSString *token) {
-    if (![token isKindOfClass:NSString.class]) return 0;
+static NSDictionary *LHPanJWTPayload(NSString *token) {
+    if (![token isKindOfClass:NSString.class]) return nil;
     NSString *t = [token stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([t.lowercaseString hasPrefix:@"bearer "]) {
         t = [[t substringFromIndex:7] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     }
     NSArray<NSString *> *parts = [t componentsSeparatedByString:@"."];
-    if (parts.count < 2) return 0;
+    if (parts.count < 2) return nil;
     NSString *payload = parts[1];
     payload = [payload stringByReplacingOccurrencesOfString:@"-" withString:@"+"];
     payload = [payload stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
     while (payload.length % 4 != 0) payload = [payload stringByAppendingString:@"="];
     NSData *data = [[NSData alloc] initWithBase64EncodedString:payload options:0];
-    if (data.length == 0) return 0;
+    if (data.length == 0) return nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![obj isKindOfClass:NSDictionary.class]) return 0;
-    id exp = ((NSDictionary *)obj)[@"exp"];
+    return [obj isKindOfClass:NSDictionary.class] ? obj : nil;
+}
+
+static NSTimeInterval LHPanJWTExpiry(NSString *token) {
+    id exp = LHPanJWTPayload(token)[@"exp"];
     if (![exp isKindOfClass:NSNumber.class] && ![exp isKindOfClass:NSString.class]) return 0;
     return [exp doubleValue];
+}
+
+/// 签发时间用于推算 token 的真实寿命：迅雷 access_token 只有两小时，
+/// 百度能到三十天，用一个固定阈值判断「快过期」必然误伤其中一边。
+static NSTimeInterval LHPanJWTIssuedAt(NSString *token) {
+    id iat = LHPanJWTPayload(token)[@"iat"];
+    if (![iat isKindOfClass:NSNumber.class] && ![iat isKindOfClass:NSString.class]) return 0;
+    return [iat doubleValue];
 }
 
 /// 单目录翻页上限：100 页 × 每页 100～200 条，足够覆盖正常分享；
@@ -468,10 +479,10 @@ static void LHPanResolveRedirect(NSString *url, NSDictionary *headers, void (^do
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *sid = [LHTools firstMatch:@"/s/([0-9a-zA-Z]+)" in:url group:1];
+    NSString *sid = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     if (sid.length == 0) { completion(nil, @"未识别到阿里云盘分享 ID"); return; }
     // 分享里可能带子目录：/s/xxx/folder/yyy
-    NSString *subFolder = [LHTools firstMatch:@"/folder/([0-9a-zA-Z]+)" in:url group:1];
+    NSString *subFolder = [LHTools shareTokenInURL:url after:@[@"/folder/"]];
 
     LHPanCall(@"POST", @"https://api.alipan.com/adrive/v3/share_link/get_share_by_anonymous",
               [self.class apiHeaders], @{@"share_id": sid}, ^(NSDictionary *json, NSString *error) {
@@ -639,8 +650,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *key = [LHTools firstMatch:@"/s/([A-Za-z0-9_-]+)" in:url group:1];
-    if (key.length == 0) key = [LHTools firstMatch:@"/share/([A-Za-z0-9_-]+)" in:url group:1];
+    NSString *key = [LHTools shareTokenInURL:url after:@[@"/s/", @"/share/"]];
     if (key.length == 0) { completion(nil, @"未识别到 123 云盘分享 ID"); return; }
     NSString *pwd = LHPanPasscode(url) ?: @"";
 
@@ -783,7 +793,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *pwdId = [LHTools firstMatch:@"/s/([A-Za-z0-9_-]+)" in:url group:1];
+    NSString *pwdId = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     if (pwdId.length == 0) { completion(nil, @"未识别到夸克分享 ID"); return; }
     NSString *passcode = LHPanPasscode(url) ?: @"";
 
@@ -1025,7 +1035,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *shortURL = [LHTools firstMatch:@"/s/([A-Za-z0-9_-]+)" in:url group:1];
+    NSString *shortURL = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     if (shortURL.length == 0) { completion(nil, @"未识别到百度网盘分享 ID"); return; }
     // 先按匿名试一次：公开分享的目录接口有时不需要登录；
     // 只有接口明确回「未登录」时才引导登录，别一上来就把人挡在门外。
@@ -1177,7 +1187,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *pwdId = [LHTools firstMatch:@"/s/([A-Za-z0-9]+)" in:url group:1];
+    NSString *pwdId = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     if (pwdId.length == 0) { completion(nil, @"未识别到 UC 网盘分享 ID"); return; }
     NSString *passcode = LHPanPasscode(url) ?: @"";
 
@@ -1423,7 +1433,7 @@ static NSString *LHPan189Date(id v) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *code = [LHTools firstMatch:@"/t/([A-Za-z0-9]+)" in:url group:1];
+    NSString *code = [LHTools shareTokenInURL:url after:@[@"/t/"]];
     if (code.length == 0) code = [LHTools queryValue:@"code" inURL:url];
     if (code.length == 0) { completion(nil, @"未识别到天翼云盘分享码"); return; }
     NSString *pwd = LHPanPasscode(url) ?: @"";
@@ -1778,9 +1788,7 @@ forHTTPHeaderField:@"User-Agent"];
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *linkID = [LHTools firstMatch:@"/w/i/([A-Za-z0-9]+)" in:url group:1];
-    if (linkID.length == 0) linkID = [LHTools firstMatch:@"/m/i/([A-Za-z0-9]+)" in:url group:1];
-    if (linkID.length == 0) linkID = [LHTools firstMatch:@"/m/i\\?([A-Za-z0-9]+)" in:url group:1];
+    NSString *linkID = [LHTools shareTokenInURL:url after:@[@"/w/i/", @"/m/i/", @"/m/i?"]];
     if (linkID.length == 0) linkID = [LHTools queryValue:@"linkID" inURL:url];
     if (linkID.length == 0) { completion(nil, @"未识别到移动云盘分享 ID"); return; }
 
@@ -2499,12 +2507,11 @@ static NSDictionary *LHPanXLMatchFile(NSArray *files, LHPanEntry *entry) {
 }
 
 static BOOL LHPanXLAuthError(NSString *error) {
+    if ([LHPanKit isAuthFailureText:error]) return YES;
     NSString *s = error.lowercaseString;
-    return [s containsString:@"401"] || [s containsString:@"403"]
-        || [s containsString:@"unauthorized"] || [s containsString:@"unauthenticated"]
-        || [s containsString:@"登录态"] || [s containsString:@"没有可用的登录令牌"]
-        || [s containsString:@"鉴权"] || [s containsString:@"重新登录"]
-        || [s containsString:@"认证失败"] || [s containsString:@"token is expired"];
+    return [s containsString:@"unauthorized"] || [s containsString:@"unauthenticated"]
+        || [s containsString:@"token is expired"] || [s containsString:@"重新登录"]
+        || [s containsString:@"没有可用的登录令牌"];
 }
 
 - (NSString *)errorFromShareStatus:(NSString *)status fallback:(NSString *)fallback {
@@ -2519,7 +2526,9 @@ static BOOL LHPanXLAuthError(NSString *error) {
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
-    NSString *shareId = [LHTools firstMatch:@"/s/([A-Za-z0-9]+)" in:url group:1];
+    // 迅雷分享 ID 带中划线，例如 VP7turIC-WaOtGYO1RDkSk3gA1；
+    // 早年只按 [A-Za-z0-9] 取，被截成 VP7turIC，服务端就回 share_id invalid。
+    NSString *shareId = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     if (shareId.length == 0) { completion(nil, @"未识别到迅雷分享 ID"); return; }
     NSString *pwd = LHPanPasscode(url) ?: @"";
 
@@ -3191,6 +3200,12 @@ static BOOL LHPanXLAuthError(NSString *error) {
 + (BOOL)isAuthFailureText:(NSString *)text {
     if (text.length == 0) return NO;
     NSString *s = text.lowercaseString;
+    // 参数类错误不是登录问题：share_id 不合法、提取码错误、分享不存在，
+    // 续期多少次都没用，反而刷屏日志、还把用户困在续期的等待里。
+    NSArray<NSString *> *notAuth = @[@"参数错误", @"invalid_argument", @"share_id can not",
+                                     @"分享已取消", @"分享不存在", @"分享已失效", @"提取码",
+                                     @"pass_code", @"share not found", @"文件不存在"];
+    for (NSString *k in notAuth) if ([s containsString:k]) return NO;
     NSArray<NSString *> *keys = @[@"401", @"403", @"unauthorized", @"unauthenticated",
                                   @"登录态", @"登录已过期", @"登录过期", @"未登录",
                                   @"请先登录", @"请重新登录", @"认证失败", @"鉴权",
@@ -3205,7 +3220,17 @@ static BOOL LHPanXLAuthError(NSString *error) {
     if (!c || !c.isValid) return NO;
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     NSTimeInterval exp = LHPanJWTExpiry(c.token);
-    if (exp > 0) return (exp - now) < 12 * 3600;      // 12 小时内到期
+    if (exp > 0) {
+        NSTimeInterval left = exp - now;
+        if (left <= 0) return YES;
+        // 按 token 自己的寿命决定什么时候续，而不是固定 12 小时。
+        // 迅雷的 access_token 只有两小时，固定阈值会让每一次解析都去开网页续期：
+        // 日志成对刷「静默续期成功」，用户还要白等一次取票。
+        NSTimeInterval iat = LHPanJWTIssuedAt(c.token);
+        NSTimeInterval life = (iat > 0 && exp > iat) ? (exp - iat) : 0;
+        NSTimeInterval window = life > 0 ? MIN(6 * 3600, MAX(600, life * 0.2)) : 6 * 3600;
+        return left < window;
+    }
     // Cookie 类平台没有 exp：按上次抓取时间定期回页面续一次，别放到自然失效
     return c.savedAt > 0 && (now - c.savedAt) > 7 * 86400;
 }
@@ -3216,22 +3241,53 @@ static BOOL LHPanXLAuthError(NSString *error) {
     LHPanCredential *old = [self credentialForProvider:providerId];
     if (!old || !old.isValid) { if (completion) completion(NO); return; }
 
-    // 全局只允许一个续期在跑：healer 会把回调挂到同一个 WebView 上，
-    // 不同平台同时进来会拿到别人的凭据。
-    static NSString *renewing = nil;
-    if (renewing.length && ![renewing isEqualToString:providerId]) {
-        if (completion) completion(NO);
-        return;
+    // 续期失败的冷却：刚试过而且没换到新票，就别让每次点解析都再等一遍。
+    // 令牌真过期时仍会按现有凭据去请求（迅雷会自动降级匿名），不会卡死。
+    static NSMutableDictionary<NSString *, NSNumber *> *cooldown = nil;
+    static NSMutableDictionary<NSString *, NSMutableArray *> *waiters = nil;
+    static NSString *running = nil;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+
+    @synchronized (self) {
+        if (!cooldown) { cooldown = [NSMutableDictionary dictionary]; waiters = [NSMutableDictionary dictionary]; }
+        NSNumber *until = cooldown[providerId];
+        if (until && now < until.doubleValue) {
+            if (completion) completion(NO);
+            return;
+        }
+        // 同一平台已经在续：挂到等待队列，复用这一次的结果。
+        // 以前只挡「不同平台」，同一平台并发会同时开两个 healer，
+        // 日志里就会成对出现「静默续期成功」。
+        if ([running isEqualToString:providerId]) {
+            NSMutableArray *q = waiters[providerId] ?: [NSMutableArray array];
+            if (completion) [q addObject:[completion copy]];
+            waiters[providerId] = q;
+            return;
+        }
+        // healer 的回调挂在同一个 WebView 上，不同平台绝不能同时跑
+        if (running.length) { if (completion) completion(NO); return; }
+        running = providerId;
     }
-    renewing = providerId;
 
     // 续期是在解析链路上同步等的，必须有兜底：接口或 healer 万一没回调，
     // 也不能把「开始解析」卡死在这里。
     __block BOOL finished = NO;
     void (^finish)(BOOL) = ^(BOOL ok) {
-        if (finished) return;
-        finished = YES;
-        renewing = nil;
+        NSArray *pending = nil;
+        @synchronized (self) {
+            if (finished) return;
+            finished = YES;
+            running = nil;
+            if (ok) {
+                [cooldown removeObjectForKey:providerId];
+            } else {
+                // 10 分钟内不再为这个平台阻塞式续期
+                cooldown[providerId] = @([[NSDate date] timeIntervalSince1970] + 600);
+            }
+            pending = [waiters[providerId] copy] ?: @[];
+            [waiters removeObjectForKey:providerId];
+        }
+        for (void (^cb)(BOOL) in pending) cb(ok);
         if (completion) completion(ok);
     };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

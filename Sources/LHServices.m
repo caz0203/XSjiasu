@@ -207,7 +207,7 @@ static NSString *LHTitleFromHTML(NSString *html) {
 }
 
 + (NSString *)shareIdFromURL:(NSString *)url {
-    NSString *sid = [LHTools firstMatch:@"/s/([0-9a-zA-Z]+)" in:url group:1];
+    NSString *sid = [LHTools shareTokenInURL:url after:@[@"/s/"]];
     return sid ?: @"";
 }
 
