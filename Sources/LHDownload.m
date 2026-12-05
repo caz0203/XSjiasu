@@ -195,8 +195,12 @@ NSString *const LHDownloadDidUpdateNotification = @"LHDownloadDidUpdateNotificat
     cfg.timeoutIntervalForRequest = 30;
     cfg.timeoutIntervalForResource = 86400;
     cfg.allowsCellularAccess = ![[LHStore shared] wifiOnly];
-    cfg.HTTPCookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-    cfg.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyAlways;
+    // 关键：下载会话不碰系统 Cookie 仓库。
+    // 夸克 / UC 的直链签名把 UA、Referer、Cookie 三者绑在一起，请求多带一个
+    // pan.quark.cn 的登录 Cookie（或与手设的那串不一致），CDN 就直接 412。
+    // 以前这里用 sharedHTTPCookieStorage + 自动附加，等于每片请求都在改签名。
+    cfg.HTTPCookieStorage = nil;
+    cfg.HTTPShouldSetCookies = NO;
     cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     cfg.URLCache = nil;
     cfg.waitsForConnectivity = NO;

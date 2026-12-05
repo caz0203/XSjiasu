@@ -86,6 +86,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL staggerScheduled;
 /// 已经重新签过一次直链
 @property (nonatomic, assign) BOOL refreshed;
+/// 正在试不同的请求头组合（UA / Referer / Cookie），避免重复进入
+@property (nonatomic, assign) BOOL negotiating;
+/// 已经试过一轮请求头组合
+@property (nonatomic, assign) BOOL headerTried;
+/// 最近一次失败的状态码，供择优兜底时判断
+@property (nonatomic, assign) NSInteger lastStatus;
 /// 是否记录过首条响应（避免每片都刷日志）
 @property (nonatomic, assign) BOOL loggedFirstResponse;
 @end

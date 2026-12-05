@@ -75,14 +75,21 @@ static NSString * const kLHPanDesktopUA = @"Mozilla/5.0 (Macintosh; Intel Mac OS
 static NSString * const kLHPanQuarkClientUA = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
 static NSString * const kLHPanUCClientUA = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
 
-/// 直链的请求头必须和「下单」时一致：签名绑定 UA / Cookie，
-/// 少一个就会 403 或回一个看起来像业务限制的错误。
-static NSDictionary *LHPanLinkHeaders(NSString *providerId, NSString *referer, NSString *ua) {
+/// 下载直链的请求头必须「继承」取链那一次用的头，而不是重新拼一份。
+/// 夸克 / UC 会按当时的 UA + Cookie 签发 download_url；两次读取之间只要
+/// __puus 刷新过，重新拼出来的 Cookie 就和签名对不上，CDN 直接 412。
+static NSDictionary *LHPanDownloadHeaders(NSDictionary *source, NSString *providerId, NSString *referer, NSString *ua) {
     NSMutableDictionary *h = [NSMutableDictionary dictionary];
-    if (referer.length) h[@"Referer"] = referer;
-    h[@"User-Agent"] = ua.length ? ua : kLHPanDesktopUA;
-    NSString *cookie = [LHPanKit cookieForProvider:providerId];
-    if (cookie.length) h[@"Cookie"] = cookie;
+    for (NSString *k in @[@"User-Agent", @"Referer", @"Cookie", @"Origin"]) {
+        NSString *v = source[k];
+        if ([v isKindOfClass:NSString.class] && v.length) h[k] = v;
+    }
+    if (!h[@"User-Agent"]) h[@"User-Agent"] = ua.length ? ua : kLHPanDesktopUA;
+    if (!h[@"Referer"]) h[@"Referer"] = referer;
+    if (!h[@"Cookie"]) {
+        NSString *c = [LHPanKit cookieForProvider:providerId];
+        if (c.length) h[@"Cookie"] = c;
+    }
     return h;
 }
 
@@ -459,7 +466,7 @@ static void LHPanResolveRedirect(NSString *url, NSDictionary *headers, void (^do
         if (json[@"code"]) { completion(nil, nil, LHPanStr(json[@"message"]) ?: @"取直链失败"); return; }
         NSString *url = LHPanStr(json[@"url"]);
         if (url.length == 0) { completion(nil, nil, @"直链为空，可能是分享方限制了下载"); return; }
-        completion(url, LHPanLinkHeaders(@"aliyun", @"https://www.alipan.com/", kLHPanDesktopUA), nil);
+        completion(url, LHPanDownloadHeaders(s.headers, @"aliyun", @"https://www.alipan.com/", kLHPanDesktopUA), nil);
     });
 }
 
@@ -635,7 +642,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             NSString *decoded = raw.length ? [[NSString alloc] initWithData:raw encoding:NSUTF8StringEncoding] : nil;
             if (decoded.length > 8 && [decoded hasPrefix:@"http"]) final = decoded;
         }
-        NSDictionary *h = LHPanLinkHeaders(@"pan123", @"https://yun.123pan.com/", kLHPanDesktopUA);
+        NSDictionary *h = LHPanDownloadHeaders(s.headers, @"pan123", @"https://yun.123pan.com/", kLHPanDesktopUA);
         // 有 302 就用跳转后的地址，没有就用原地址（多数情况直接可下）
         LHPanResolveRedirect(final, h, ^(NSString *real, NSString *err) {
             if (real.length) {
@@ -667,7 +674,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 + (NSDictionary *)apiHeaders {
     // 从取 stoken、列目录到 file/download 必须保持同一个 UA 和 Cookie：
     // 夸克下发的 download_url 是按这组请求头签名的。
-    NSMutableDictionary *h = [@{@"Referer": @"https://pan.quark.cn/",
+    NSMutableDictionary *h = [@{@"Referer": @"https://pan.quark.cn",
                                 @"Origin": @"https://pan.quark.cn",
                                 @"Accept": @"application/json, text/plain, */*",
                                 @"User-Agent": kLHPanQuarkClientUA} mutableCopy];
@@ -770,7 +777,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             NSArray *arr = json[@"data"];
             NSString *dl = ([arr isKindOfClass:NSArray.class] && arr.count) ? LHPanStr(arr[0][@"download_url"]) : @"";
             if (dl.length) {
-                completion(dl, LHPanLinkHeaders(@"quark", @"https://pan.quark.cn/", kLHPanQuarkClientUA), nil);
+                completion(dl, LHPanDownloadHeaders(s.headers, @"quark", @"https://pan.quark.cn", kLHPanQuarkClientUA), nil);
             } else {
                 completion(nil, nil, @"夸克匿名直链已关闭。请到「设置 → 网盘账号」填入选登录后的 Cookie（含 __pus / __puus），App 会自动转存再取直链。");
             }
@@ -860,7 +867,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             completion(nil, nil, LHPanExplainDownloadError(@"夸克", msg));
             return;
         }
-        completion(dl, LHPanLinkHeaders(@"quark", @"https://pan.quark.cn/", kLHPanQuarkClientUA), nil);
+        completion(dl, LHPanDownloadHeaders(headers, @"quark", @"https://pan.quark.cn", kLHPanQuarkClientUA), nil);
     });
 }
 
@@ -872,7 +879,8 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
                            @"fids_token": @[LHPanFidToken(entry.raw)],
                            @"pwd_id": s.extra[@"pwdId"] ?: @"",
                            @"stoken": s.extra[@"stoken"] ?: @""};
-    LHPanCall(@"POST", url, [self.class apiHeaders], body, ^(NSDictionary *json, NSString *error) {
+    NSDictionary *headers = [self.class apiHeaders];
+    LHPanCall(@"POST", url, headers, body, ^(NSDictionary *json, NSString *error) {
         if (error) { completion(nil, nil, [NSString stringWithFormat:@"夸克：%@", error]); return; }
         NSArray *arr = json[@"data"];
         NSString *dl = ([arr isKindOfClass:NSArray.class] && arr.count) ? LHPanStr(arr[0][@"download_url"]) : @"";
@@ -880,7 +888,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             completion(nil, nil, LHPanExplainDownloadError(@"夸克", LHPanStr(json[@"message"]) ?: @"直链为空"));
             return;
         }
-        completion(dl, LHPanLinkHeaders(@"quark", @"https://pan.quark.cn/", kLHPanQuarkClientUA), nil);
+        completion(dl, LHPanDownloadHeaders(headers, @"quark", @"https://pan.quark.cn", kLHPanQuarkClientUA), nil);
     });
 }
 
@@ -1025,7 +1033,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             completion(nil, nil, @"百度网盘没有返回直链：该文件可能需要会员，或分享方限制了下载。可以稍后重试，或用浏览器打开分享页下载。");
             return;
         }
-        completion(dlink, LHPanLinkHeaders(@"baidu", @"https://pan.baidu.com/", kLHPanDesktopUA), nil);
+        completion(dlink, LHPanDownloadHeaders(s.headers, @"baidu", @"https://pan.baidu.com/", kLHPanDesktopUA), nil);
     });
 }
 
@@ -1060,7 +1068,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
 }
 
 + (NSDictionary *)apiHeaders {
-    NSMutableDictionary *h = [@{@"Referer": @"https://drive.uc.cn/",
+    NSMutableDictionary *h = [@{@"Referer": @"https://drive.uc.cn",
                                 @"Origin": @"https://drive.uc.cn",
                                 @"Accept": @"application/json, text/plain, */*",
                                 @"User-Agent": kLHPanUCClientUA} mutableCopy];
@@ -1158,7 +1166,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             NSArray *arr = json[@"data"];
             NSString *dl = ([arr isKindOfClass:NSArray.class] && arr.count) ? LHPanStr(arr[0][@"download_url"]) : @"";
             if (dl.length) {
-                completion(dl, LHPanLinkHeaders(@"uc", @"https://drive.uc.cn/", kLHPanUCClientUA), nil);
+                completion(dl, LHPanDownloadHeaders(s.headers, @"uc", @"https://drive.uc.cn", kLHPanUCClientUA), nil);
             } else {
                 completion(nil, nil, @"UC 网盘匿名直链已关闭。到「设置 → 网盘账号 → UC 网盘」登录一次，App 会自动转存再取直链。");
             }
@@ -1239,7 +1247,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             completion(nil, nil, LHPanExplainDownloadError(@"UC 网盘", msg));
             return;
         }
-        completion(dl, LHPanLinkHeaders(@"uc", @"https://drive.uc.cn/", kLHPanUCClientUA), nil);
+        completion(dl, LHPanDownloadHeaders(headers, @"uc", @"https://drive.uc.cn", kLHPanUCClientUA), nil);
     });
 }
 
@@ -1253,7 +1261,8 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
                            @"fids_token": @[LHPanFidToken(entry.raw)],
                            @"pwd_id": s.extra[@"pwdId"] ?: @"",
                            @"stoken": s.extra[@"stoken"] ?: @""};
-    LHPanCall(@"POST", url, [self.class apiHeaders], body, ^(NSDictionary *json, NSString *error) {
+    NSDictionary *headers = [self.class apiHeaders];
+    LHPanCall(@"POST", url, headers, body, ^(NSDictionary *json, NSString *error) {
         if (error) { completion(nil, nil, [NSString stringWithFormat:@"UC 网盘：%@", error]); return; }
         NSArray *arr = json[@"data"];
         NSString *dl = ([arr isKindOfClass:NSArray.class] && arr.count) ? LHPanStr(arr[0][@"download_url"]) : @"";
@@ -1261,7 +1270,7 @@ static uint32_t LHPanCRC32(const uint8_t *buf, size_t len) {
             completion(nil, nil, LHPanExplainDownloadError(@"UC 网盘", LHPanStr(json[@"message"]) ?: @"直链为空"));
             return;
         }
-        completion(dl, LHPanLinkHeaders(@"uc", @"https://drive.uc.cn/", kLHPanUCClientUA), nil);
+        completion(dl, LHPanDownloadHeaders(headers, @"uc", @"https://drive.uc.cn", kLHPanUCClientUA), nil);
     });
 }
 
@@ -1446,7 +1455,7 @@ static NSString *LHPan189Date(id v) {
 - (void)resolveDownload:(LHPanEntry *)entry session:(LHPanSession *)s completion:(void (^)(NSString *, NSDictionary *, NSString *))completion {
     NSString *direct = LHPanStr(entry.raw[@"downloadUrl"]);
     if (direct.length) {
-        completion(direct, LHPanLinkHeaders(@"tianyi", @"https://cloud.189.cn/", kLHPanDesktopUA), nil);
+        completion(direct, LHPanDownloadHeaders(s.headers, @"tianyi", @"https://cloud.189.cn/", kLHPanDesktopUA), nil);
         return;
     }
     NSString *url = [NSString stringWithFormat:
@@ -1463,7 +1472,7 @@ static NSString *LHPan189Date(id v) {
                                            : @"天翼云盘没有返回直链（分享方可能限制了下载）。可以稍后重试，或用浏览器打开分享页下载。");
             return;
         }
-        completion(dl, LHPanLinkHeaders(@"tianyi", @"https://cloud.189.cn/", kLHPanDesktopUA), nil);
+        completion(dl, LHPanDownloadHeaders(s.headers, @"tianyi", @"https://cloud.189.cn/", kLHPanDesktopUA), nil);
     });
 }
 
@@ -1785,7 +1794,7 @@ forHTTPHeaderField:@"User-Agent"];
                                              : @"移动云盘直链需要官方 App 授权，网页登录拿不到；可点右上角「浏览器」在分享页里直接下载。");
             return;
         }
-        completion(url, LHPanLinkHeaders(@"caiyun", @"https://yun.139.com/", kLHPanDesktopUA), nil);
+        completion(url, LHPanDownloadHeaders(s.headers, @"caiyun", @"https://yun.139.com/", kLHPanDesktopUA), nil);
     });
 }
 
