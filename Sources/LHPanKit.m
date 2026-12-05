@@ -61,6 +61,29 @@ static BOOL LHPanBool(id v) {
     return NO;
 }
 
+/// 从 JWT 里读 exp。迅雷的 access_token 是标准 JWT，过期后服务端不会降级成
+/// 匿名访问，而是整条请求 401；所以必须在发请求前就认出来，不能等撞墙。
+static NSTimeInterval LHPanJWTExpiry(NSString *token) {
+    if (![token isKindOfClass:NSString.class]) return 0;
+    NSString *t = [token stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([t.lowercaseString hasPrefix:@"bearer "]) {
+        t = [[t substringFromIndex:7] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    }
+    NSArray<NSString *> *parts = [t componentsSeparatedByString:@"."];
+    if (parts.count < 2) return 0;
+    NSString *payload = parts[1];
+    payload = [payload stringByReplacingOccurrencesOfString:@"-" withString:@"+"];
+    payload = [payload stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    while (payload.length % 4 != 0) payload = [payload stringByAppendingString:@"="];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:payload options:0];
+    if (data.length == 0) return 0;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:NSDictionary.class]) return 0;
+    id exp = ((NSDictionary *)obj)[@"exp"];
+    if (![exp isKindOfClass:NSNumber.class] && ![exp isKindOfClass:NSString.class]) return 0;
+    return [exp doubleValue];
+}
+
 /// 单目录翻页上限：100 页 × 每页 100～200 条，足够覆盖正常分享；
 /// 主要防某些平台在最后一页仍返回同一个 token 造成死循环。
 static const NSInteger kLHPanMaxPages = 100;
@@ -221,6 +244,15 @@ static void LHPanCall(NSString *method, NSString *url, NSDictionary *headers, id
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) { done(nil, error.localizedDescription ?: @"网络错误"); return; }
+            // 4xx 带 JSON 时不能当成成功。迅雷的 401 长这样：
+            // {"error":"unauthenticated","error_description":"帐号认证失败，请重新登录"}
+            // 以前这里直接 done(json, nil)，上层找不到 files，最后只显示「分享状态 未知」。
+            if (code >= 400 && json) {
+                NSString *msg = LHPanStr(json[@"error_description"]);
+                if (!msg.length) msg = LHPanStr(json[@"message"]);
+                if (!msg.length) msg = LHPanStr(json[@"error"]);
+                if (msg.length) { done(json, msg); return; }
+            }
             if (!json) {
                 if (code == 401 || code == 403) { done(nil, [NSString stringWithFormat:@"登录态已失效（HTTP %ld），可刷新登录态后重试", (long)code]); return; }
                 done(nil, code >= 400 ? [NSString stringWithFormat:@"接口返回 HTTP %ld", (long)code] : @"接口返回异常");
@@ -230,6 +262,32 @@ static void LHPanCall(NSString *method, NSString *url, NSDictionary *headers, id
         });
     }];
     [t resume];
+}
+
+/// 迅雷的 OAuth 续期：client_id + grant_type=refresh_token，不需要 client_secret。
+/// 参考 gitee.com/tua123/pan-sdk 的 driver/xunlei/token.go 与
+/// gopeed-extension-xunlei，网页版就是用这套换票的。
+/// 成功时 refresh_token 可能被轮换，必须把新值一起存回去，否则下次续不上。
+static void LHPanRefreshXunleiToken(NSString *refreshToken,
+                                    void (^done)(NSString *accessToken, NSString *newRefreshToken, NSString *error)) {
+    if (refreshToken.length < 8) { done(nil, nil, @"没有 refresh_token"); return; }
+    NSDictionary *body = @{@"client_id": @"Xqp0kJBXWhwaTpB6",
+                           @"grant_type": @"refresh_token",
+                           @"refresh_token": refreshToken};
+    NSDictionary *headers = @{@"Content-Type": @"application/json",
+                              @"Accept": @"application/json",
+                              @"User-Agent": kLHPanDesktopUA};
+    LHPanCall(@"POST", @"https://xluser-ssl.xunlei.com/v1/auth/token", headers, body,
+              ^(NSDictionary *json, NSString *error) {
+        NSString *access = LHPanStr(json[@"access_token"]);
+        if (access.length > 8) {
+            done(access, LHPanStr(json[@"refresh_token"]), nil);
+            return;
+        }
+        NSString *msg = error.length ? error : LHPanStr(json[@"error_description"]);
+        if (msg.length == 0) msg = @"续期接口没有返回 access_token";
+        done(nil, nil, msg);
+    });
 }
 
 /// 从 URL 片段里取密码：?pwd=abcd / #pwd=abcd / 提取码: abcd
@@ -322,6 +380,24 @@ static void LHPanResolveRedirect(NSString *url, NSDictionary *headers, void (^do
 - (void)resolveDownload:(LHPanEntry *)entry session:(LHPanSession *)session
              completion:(void (^)(NSString *, NSDictionary *, NSString *))completion {
     completion(nil, nil, @"暂不支持该网盘");
+}
+
+/// 「只登录一次」的关键：取链前先看登录态。
+/// 已过期就等一次静默续期（约 3–7 秒，无弹窗）；只是快过期就后台续，不挡这次点击。
+- (void)resolveDownloadFresh:(LHPanEntry *)entry
+                     session:(LHPanSession *)session
+                  completion:(void (^)(NSString *, NSDictionary *, NSString *))completion {
+    NSString *pid = [[self class] providerId];
+    if ([LHPanKit tokenExpiredForProvider:pid]) {
+        [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
+            [self resolveDownload:entry session:session completion:completion];
+        }];
+        return;
+    }
+    if ([LHPanKit credentialExpiringSoonForProvider:pid]) {
+        [LHPanKit renewCredentialForProvider:pid completion:nil];
+    }
+    [self resolveDownload:entry session:session completion:completion];
 }
 
 - (NSString *)loginHintForError:(NSString *)error { return nil; }
@@ -1818,6 +1894,14 @@ forHTTPHeaderField:@"User-Agent"];
 @interface LHPanXunlei : LHPanProvider
 @end
 
+@interface LHPanXunlei ()
+- (void)callShareGET:(NSString *)url captcha:(NSString *)captcha
+          completion:(void (^)(NSDictionary *json, NSString *error))completion;
+- (void)callShareGET:(NSString *)url captcha:(NSString *)captcha allowRetry:(BOOL)allowRetry
+          completion:(void (^)(NSDictionary *json, NSString *error))completion;
+- (BOOL)isAuthFailure:(NSString *)error json:(NSDictionary *)json;
+@end
+
 @implementation LHPanXunlei
 
 static NSString * const kLHPanXLClientId = @"Xqp0kJBXWhwaTpB6";
@@ -1858,6 +1942,8 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
     return [@"1." stringByAppendingString:cur];
 }
 
+static NSString *LHPanXLCleanCookie(NSString *cookie);
+
 /// 取 captcha 令牌。action 必须和真正要调的那个接口一致（方法 + 路径）。
 /// 迅雷的读接口对 action 比较宽松，转存这种写接口校验很严：拿
 /// "get:/drive/v1/share" 的令牌去 POST /share/restore，网关会直接回
@@ -1895,7 +1981,7 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
                                 @"X-Client-Id": kLHPanXLClientId,
                                 @"X-Client-Version": kLHPanXLClientVersion,
                                 @"X-Device-Id": deviceId} mutableCopy];
-    NSString *cookie = [LHPanKit cookieForProvider:@"xunlei"];
+    NSString *cookie = LHPanXLCleanCookie([LHPanKit cookieForProvider:@"xunlei"]);
     if (cookie.length) h[@"Cookie"] = cookie;
 
     __weak typeof(self) weakSelf = self;
@@ -1920,6 +2006,27 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
 /// 旧签名：浏览、取直链等读接口统一用分享列表的 action。
 - (void)fetchCaptcha:(BOOL)force completion:(void (^)(NSString *token, NSString *error))completion {
     [self fetchCaptchaForAction:@"GET:/drive/v1/share" force:force completion:completion];
+}
+
+/// 登录令牌过期后，Cookie 里的 pan_auth 往往也一起过期。这种 Cookie 发出去
+/// 服务端会直接 401，而公开分享本来可以匿名读——把过期的那几个摘掉就能继续用。
+static NSString *LHPanXLCleanCookie(NSString *cookie) {
+    if (cookie.length == 0) return @"";
+    NSMutableArray<NSString *> *keep = [NSMutableArray array];
+    for (NSString *pair in [cookie componentsSeparatedByString:@";"]) {
+        NSString *item = [pair stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (item.length == 0) continue;
+        NSRange eq = [item rangeOfString:@"="];
+        NSString *key = (eq.location == NSNotFound ? item : [item substringToIndex:eq.location]).lowercaseString;
+        NSString *val = eq.location == NSNotFound ? @"" : [item substringFromIndex:eq.location + 1];
+        if ([key isEqualToString:@"pan_auth"] || [key isEqualToString:@"authorization"] || [key isEqualToString:@"access_token"]) {
+            NSString *decoded = [val stringByRemovingPercentEncoding] ?: val;
+            NSTimeInterval exp = LHPanJWTExpiry(decoded);
+            if (exp > 0 && exp + 30 < [NSDate date].timeIntervalSince1970) continue;
+        }
+        [keep addObject:item];
+    }
+    return [keep componentsJoinedByString:@"; "];
 }
 
 /// 登录态里的 Bearer：优先 localStorage 抓到的 access_token，其次 Cookie 里的 pan_auth
@@ -1962,7 +2069,21 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
         if (v.length < 8) continue;
         if ([v.lowercaseString hasPrefix:@"bearer "]) {
             NSString *body = [[v substringFromIndex:7] stringByTrimmingCharactersInSet:trim];
-            if (body.length > 8) return [@"Bearer " stringByAppendingString:body];
+            if (body.length > 8) v = body;
+            else continue;
+        }
+        // 过期 token 发出去只会换来 401，匿名本来就能读公开分享，直接不发
+        NSTimeInterval exp = LHPanJWTExpiry(v);
+        if (exp > 0 && exp + 30 < [NSDate date].timeIntervalSince1970) {
+            static NSTimeInterval lastLog = 0;
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+            if (now - lastLog > 300) {
+                lastLog = now;
+                LHLogW(@"网盘", @"迅雷登录令牌已于 %@ 过期，本次按未登录访问",
+                       [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:exp]
+                                                      dateStyle:NSDateFormatterShortStyle
+                                                      timeStyle:NSDateFormatterShortStyle]);
+            }
             continue;
         }
         return [@"Bearer " stringByAppendingString:v];
@@ -1981,7 +2102,7 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
     if (captcha.length) h[@"X-Captcha-Token"] = captcha;
     NSString *auth = [self authorizationHeader];
     if (auth.length) h[@"Authorization"] = auth;
-    NSString *cookie = [LHPanKit cookieForProvider:@"xunlei"];
+    NSString *cookie = LHPanXLCleanCookie([LHPanKit cookieForProvider:@"xunlei"]);
     if (cookie.length) h[@"Cookie"] = cookie;
     return h;
 }
@@ -1990,11 +2111,48 @@ static NSString *LHPanXLCaptchaSign(NSString *stamp, NSString *deviceId) {
     // 和 shareHeaders 保持同一 UA：迅雷的直链按请求头签名，UA 换了会 403
     NSMutableDictionary *h = [@{@"Referer": @"https://pan.xunlei.com/",
                                 @"User-Agent": kLHPanDesktopUA} mutableCopy];
-    NSString *cookie = [LHPanKit cookieForProvider:@"xunlei"];
+    NSString *cookie = LHPanXLCleanCookie([LHPanKit cookieForProvider:@"xunlei"]);
     if (cookie.length) h[@"Cookie"] = cookie;
     NSString *auth = [self authorizationHeader];
     if (auth.length) h[@"Authorization"] = auth;
     return h;
+}
+
+/// 迅雷的读接口：登录 token 过期时服务端不会降级成匿名，而是整条请求 401。
+/// 公开分享本来不需要登录，所以撞到认证失败就把旧 token 丢掉，匿名重试一次。
+- (void)callShareGET:(NSString *)url captcha:(NSString *)captcha
+          completion:(void (^)(NSDictionary *json, NSString *error))completion {
+    [self callShareGET:url captcha:captcha allowRetry:YES completion:completion];
+}
+
+- (void)callShareGET:(NSString *)url captcha:(NSString *)captcha allowRetry:(BOOL)allowRetry
+          completion:(void (^)(NSDictionary *json, NSString *error))completion {
+    __weak typeof(self) weakSelf = self;
+    LHPanCall(@"GET", url, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !allowRetry || ![strongSelf isAuthFailure:error json:json]) {
+            completion(json, error);
+            return;
+        }
+        LHLogW(@"网盘", @"迅雷云盘：登录态已失效，丢掉旧令牌后按未登录重试");
+        [LHPanKit dropTokenForProvider:@"xunlei"];
+        [strongSelf fetchCaptcha:YES completion:^(NSString *cap, NSString *err) {
+            [strongSelf callShareGET:url captcha:(cap.length ? cap : captcha) allowRetry:NO completion:completion];
+        }];
+    });
+}
+
+/// 认证类失败：401 / unauthenticated / 帐号认证失败 / token is expired
+- (BOOL)isAuthFailure:(NSString *)error json:(NSDictionary *)json {
+    NSString *text = [NSString stringWithFormat:@"%@ %@ %@",
+                      error ?: @"",
+                      LHPanStr(json[@"error"]) ?: @"",
+                      LHPanStr(json[@"error_description"]) ?: @""].lowercaseString;
+    return [text containsString:@"unauthenticated"]
+        || [text containsString:@"认证失败"]
+        || [text containsString:@"token is expired"]
+        || [text containsString:@"登录态已失效"]
+        || [text containsString:@"http 401"];
 }
 
 /// 接口有时直接返回，有时包一层 data。
@@ -2320,9 +2478,10 @@ static NSDictionary *LHPanXLMatchFile(NSArray *files, LHPanEntry *entry) {
 static BOOL LHPanXLAuthError(NSString *error) {
     NSString *s = error.lowercaseString;
     return [s containsString:@"401"] || [s containsString:@"403"]
-        || [s containsString:@"unauthorized"] || [s containsString:@"登录态"]
-        || [s containsString:@"没有可用的登录令牌"] || [s containsString:@"鉴权"]
-        || [s containsString:@"重新登录"];
+        || [s containsString:@"unauthorized"] || [s containsString:@"unauthenticated"]
+        || [s containsString:@"登录态"] || [s containsString:@"没有可用的登录令牌"]
+        || [s containsString:@"鉴权"] || [s containsString:@"重新登录"]
+        || [s containsString:@"认证失败"] || [s containsString:@"token is expired"];
 }
 
 - (NSString *)errorFromShareStatus:(NSString *)status fallback:(NSString *)fallback {
@@ -2331,7 +2490,9 @@ static BOOL LHPanXLAuthError(NSString *error) {
     if ([status isEqualToString:@"SHARE_NOT_FOUND"] || [status isEqualToString:@"DELETED"]) return @"分享已取消或不存在";
     if ([status isEqualToString:@"SHARE_BANNED"]) return @"分享已被封禁";
     if ([status isEqualToString:@"SHARE_AUDITING"]) return @"分享正在审核中";
-    return fallback.length ? fallback : [NSString stringWithFormat:@"迅雷云盘：分享状态 %@", status.length ? status : @"未知"];
+    if (fallback.length) return fallback;
+    if (status.length) return [NSString stringWithFormat:@"迅雷云盘：分享状态 %@", status];
+    return @"迅雷云盘：没能读到分享内容，可能是分享已失效或接口临时异常，请稍后重试";
 }
 
 - (void)openShare:(NSString *)url completion:(void (^)(LHPanSession *, NSString *))completion {
@@ -2357,7 +2518,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
     NSString *u = [NSString stringWithFormat:
                    @"https://api-pan.xunlei.com/drive/v1/share?share_id=%@&limit=100&space=&thumbnail_size=SIZE_MEDIUM&scene=NORMAL&pass_code=%@",
                    shareId, [LHTools encodeURIComponent:pwd ?: @""]];
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         if (error) { completion(nil, [NSString stringWithFormat:@"迅雷云盘：%@", error]); return; }
         NSDictionary *data = [self payload:json];
         NSString *status = LHPanStr(data[@"share_status"]);
@@ -2391,7 +2552,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
         if (title.length == 0 && files.count == 1) title = LHPanStr(((NSDictionary *)files.firstObject)[@"name"]);
         s.title = title.length ? title : @"迅雷云盘分享";
         completion(s, nil);
-    });
+    }];
 }
 
 - (void)listFolder:(NSString *)folderId session:(LHPanSession *)s
@@ -2440,7 +2601,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
     if (pageToken.length) [u appendFormat:@"&page_token=%@", [LHTools encodeURIComponent:pageToken]];
 
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) {
@@ -2480,7 +2641,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
             return;
         }
         completion(acc, nil);
-    });
+    }];
 }
 
 #pragma mark 迅雷：直链优先，归档类落到临时目录转存
@@ -2498,7 +2659,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
         [LHTools encodeURIComponent:s.extra[@"passCode"] ?: @""],
         [LHTools encodeURIComponent:s.extra[@"passToken"] ?: @""]];
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) { completion(nil, error); return; }
@@ -2506,7 +2667,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
         NSDictionary *info = [data[@"file_info"] isKindOfClass:NSDictionary.class] ? data[@"file_info"]
                             : ([data[@"file"] isKindOfClass:NSDictionary.class] ? data[@"file"] : data);
         completion(LHPanXLLink(info), nil);
-    });
+    }];
 }
 
 - (void)resolveDownload:(LHPanEntry *)entry session:(LHPanSession *)s
@@ -2575,7 +2736,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
     NSString *u = [NSString stringWithFormat:
         @"https://api-pan.xunlei.com/drive/v1/files?parent_id=&limit=100&space=&filters=%@", filter];
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) { completion(nil, error); return; }
@@ -2612,7 +2773,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
             if (fid.length) s.extra[@"restoreFolderId"] = fid;
             completion(fid.length ? fid : nil, fid.length ? nil : @"创建转存目录失败");
         });
-    });
+    }];
 }
 
 /// 官方分享页 postRestore 的请求体（抓包 + 源码一致）：
@@ -2741,7 +2902,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
         @"https://api-pan.xunlei.com/drive/v1/tasks/%@?type=share",
         [LHTools encodeURIComponent:taskId]];
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) {
@@ -2791,7 +2952,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
             [strongSelf pollRestore:taskId entry:entry folder:folderId candidate:active
                             attempt:attempt + 1 session:s captcha:captcha authRetried:authRetried completion:completion];
         });
-    });
+    }];
 }
 
 - (void)finishRestoreForEntry:(LHPanEntry *)entry session:(LHPanSession *)s captcha:(NSString *)captcha
@@ -2834,14 +2995,14 @@ static BOOL LHPanXLAuthError(NSString *error) {
         @"https://api-pan.xunlei.com/drive/v1/files?parent_id=%@&limit=100&space=&filters=%@",
         [LHTools encodeURIComponent:folderId ?: @""], filter];
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) { completion(nil, error); return; }
         NSDictionary *data = [strongSelf payload:json];
         NSArray *files = data[@"files"];
         completion([files isKindOfClass:NSArray.class] ? files : @[], nil);
-    });
+    }];
 }
 
 - (void)resolveRestored:(NSString *)fileId session:(LHPanSession *)s captcha:(NSString *)captcha
@@ -2863,11 +3024,12 @@ static BOOL LHPanXLAuthError(NSString *error) {
            @"https://api-pan.xunlei.com/drive/v1/files/%@?space=&usage=CONSUME",
            [LHTools encodeURIComponent:fileId]];
     __weak typeof(self) weakSelf = self;
-    LHPanCall(@"GET", u, [self shareHeaders:captcha], nil, ^(NSDictionary *json, NSString *error) {
+    [self callShareGET:u captcha:captcha completion:^(NSDictionary *json, NSString *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) {
-            if ([error containsString:@"404"] || [error containsString:@"403"] || [error containsString:@"401"]) {
+            if ([error containsString:@"404"] || [error containsString:@"403"] || [error containsString:@"401"]
+                || [error containsString:@"认证"] || [error containsString:@"登录"]) {
                 completion(nil, nil, error);
                 return;
             }
@@ -2897,7 +3059,7 @@ static BOOL LHPanXLAuthError(NSString *error) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [strongSelf resolveRestored:fileId session:s captcha:captcha attempt:attempt + 1 completion:completion];
         });
-    });
+    }];
 }
 
 - (NSString *)loginHintForError:(NSString *)error {
@@ -2968,6 +3130,111 @@ static BOOL LHPanXLAuthError(NSString *error) {
     // 兼容 2.2 之前手填的 Cookie
     NSString *key = [@"panCookie." stringByAppendingString:providerId];
     return [NSUserDefaults.standardUserDefaults stringForKey:key] ?: @"";
+}
+
++ (void)dropTokenForProvider:(NSString *)providerId {
+    if (providerId.length == 0) return;
+    LHPanCredential *c = [self credentialForProvider:providerId];
+    if (!c || c.token.length == 0) return;
+    c.token = @"";
+    [self saveCredential:c forProvider:providerId];
+    LHLogW(@"网盘", @"%@ 的登录令牌已清空（Cookie 保留）", providerId);
+}
+
++ (BOOL)tokenExpiredForProvider:(NSString *)providerId {
+    LHPanCredential *c = [self credentialForProvider:providerId];
+    if (!c || c.token.length == 0) return NO;
+    NSTimeInterval exp = LHPanJWTExpiry(c.token);
+    if (exp <= 0) return NO;                       // 不是 JWT，判断不了
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (exp + 30 >= now) return NO;
+
+    // 迅雷的 Cookie 里可能还有一张没过期的 pan_auth，那登录态其实还能用
+    for (NSString *pair in [c.cookie componentsSeparatedByString:@";"]) {
+        NSString *item = [pair stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        NSRange eq = [item rangeOfString:@"="];
+        if (eq.location == NSNotFound) continue;
+        NSString *key = [[item substringToIndex:eq.location] lowercaseString];
+        if (![key isEqualToString:@"pan_auth"] && ![key isEqualToString:@"authorization"]) continue;
+        NSString *val = [item substringFromIndex:eq.location + 1];
+        NSTimeInterval e2 = LHPanJWTExpiry([val stringByRemovingPercentEncoding] ?: val);
+        if (e2 == 0 || e2 + 30 >= now) return NO;
+    }
+    return YES;
+}
+
++ (BOOL)credentialExpiringSoonForProvider:(NSString *)providerId {
+    LHPanCredential *c = [self credentialForProvider:providerId];
+    if (!c || !c.isValid) return NO;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSTimeInterval exp = LHPanJWTExpiry(c.token);
+    if (exp > 0) return (exp - now) < 12 * 3600;      // 12 小时内到期
+    // Cookie 类平台没有 exp：按上次抓取时间定期回页面续一次，别放到自然失效
+    return c.savedAt > 0 && (now - c.savedAt) > 7 * 86400;
+}
+
++ (void)renewCredentialForProvider:(NSString *)providerId
+                        completion:(void (^)(BOOL))completion {
+    if (providerId.length == 0) { if (completion) completion(NO); return; }
+    LHPanCredential *old = [self credentialForProvider:providerId];
+    if (!old || !old.isValid) { if (completion) completion(NO); return; }
+
+    // 全局只允许一个续期在跑：healer 会把回调挂到同一个 WebView 上，
+    // 不同平台同时进来会拿到别人的凭据。
+    static NSString *renewing = nil;
+    if (renewing.length && ![renewing isEqualToString:providerId]) {
+        if (completion) completion(NO);
+        return;
+    }
+    renewing = providerId;
+
+    // 续期是在解析链路上同步等的，必须有兜底：接口或 healer 万一没回调，
+    // 也不能把「开始解析」卡死在这里。
+    __block BOOL finished = NO;
+    void (^finish)(BOOL) = ^(BOOL ok) {
+        if (finished) return;
+        finished = YES;
+        renewing = nil;
+        if (completion) completion(ok);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!finished) {
+            LHLogW(@"登录", @"%@ 静默续期超时，先按现有凭据继续", providerId);
+            finish(NO);
+        }
+    });
+
+    void (^healFromWeb)(void) = ^{
+        LHLogI(@"登录", @"%@ 回网页取新票", providerId);
+        [self healCredentialFromWebForProvider:providerId force:YES completion:^(LHPanCredential *cred) {
+            BOOL ok = cred.isValid && ![self tokenExpiredForProvider:providerId];
+            LHLogI(@"登录", @"%@ 静默续期%@", providerId, ok ? @"成功" : @"未拿到新票，需要重新登录");
+            finish(ok);
+        }];
+    };
+
+    // 迅雷有标准 OAuth 续期接口：一次往返就换到新票，比开 WebView 快得多
+    if ([providerId isEqualToString:@"xunlei"] && old.refreshToken.length > 8) {
+        LHLogI(@"登录", @"%@ 用 refresh_token 续期", providerId);
+        void (^onRefresh)(NSString *, NSString *, NSString *) = ^(NSString *access, NSString *newRefresh, NSString *error) {
+            if (access.length > 8) {
+                LHPanCredential *fresh = [self credentialForProvider:providerId] ?: old;
+                fresh.token = access;
+                if (newRefresh.length > 8) fresh.refreshToken = newRefresh;
+                fresh.savedAt = [NSDate date].timeIntervalSince1970;
+                [self saveCredential:fresh forProvider:providerId];
+                LHLogI(@"登录", @"%@ refresh_token 续期成功%@", providerId,
+                       (newRefresh.length > 8 && ![newRefresh isEqualToString:old.refreshToken]) ? @"（已轮换）" : @"");
+                finish(YES);
+                return;
+            }
+            LHLogW(@"登录", @"%@ refresh_token 续期失败：%@，改用网页静默续期", providerId, error ?: @"-");
+            healFromWeb();
+        };
+        LHPanRefreshXunleiToken(old.refreshToken, onRefresh);
+        return;
+    }
+    healFromWeb();
 }
 
 @end

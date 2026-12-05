@@ -348,6 +348,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     c.providerId = providerId;
     c.cookie = d[@"cookie"] ?: @"";
     c.token = d[@"token"] ?: @"";
+    c.refreshToken = d[@"refreshToken"] ?: @"";
     c.nickname = d[@"nickname"] ?: @"";
     c.avatar = d[@"avatar"] ?: @"";
     c.uid = d[@"uid"] ?: @"";
@@ -361,6 +362,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     if (cred.savedAt <= 0) cred.savedAt = [NSDate date].timeIntervalSince1970;
     NSDictionary *d = @{@"cookie": cred.cookie ?: @"",
                         @"token": cred.token ?: @"",
+                        @"refreshToken": cred.refreshToken ?: @"",
                         @"nickname": cred.nickname ?: @"",
                         @"avatar": cred.avatar ?: @"",
                         @"uid": cred.uid ?: @"",
@@ -495,7 +497,10 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
 + (BOOL)isLoggedIn:(NSString *)providerId {
     if ([providerId isEqualToString:@"github"]) return [LHStore shared].githubToken.length > 0;
-    return [self credentialForProvider:providerId].isValid;
+    if (![self credentialForProvider:providerId].isValid) return NO;
+    // 令牌过期却还显示「已登录」，用户会以为下载失败是别的原因
+    if ([LHPanKit tokenExpiredForProvider:providerId]) return NO;
+    return YES;
 }
 
 + (NSString *)displayNameForProvider:(NSString *)providerId {
@@ -517,6 +522,7 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
     }
     LHPanCredential *c = [self credentialForProvider:providerId];
     if (!c) return @"未登录 · 点此登录";
+    if ([LHPanKit tokenExpiredForProvider:providerId]) return @"登录已过期 · 点此重新登录";
     if (c.nickname.length) return [NSString stringWithFormat:@"已登录 · %@", c.nickname];
     return @"已登录";
 }
@@ -661,6 +667,28 @@ static NSString *LHFindTokenInJSON(id obj, NSInteger depth) {
 
     NSString *token = [self authTokenFromCookies:cookies storage:storage];
     cred.token = token.length ? token : (old.token ?: @"");
+
+    // 迅雷的长期凭据：优先 localStorage 的 refresh_token，
+    // 也兼容把它塞在 localStorage.token 的 JSON 里、或写成 Cookie 的站点。
+    NSString *refresh = storage[@"refresh_token"];
+    if (![refresh isKindOfClass:NSString.class] || refresh.length < 8) refresh = storage[@"refreshToken"];
+    if (![refresh isKindOfClass:NSString.class] || refresh.length < 8) {
+        NSString *blob = storage[@"token"];
+        if ([blob isKindOfClass:NSString.class] && [blob hasPrefix:@"{"]) {
+            id obj = [NSJSONSerialization JSONObjectWithData:[blob dataUsingEncoding:NSUTF8StringEncoding]
+                                                     options:0 error:NULL];
+            if ([obj isKindOfClass:NSDictionary.class]) {
+                NSString *v = obj[@"refresh_token"] ?: obj[@"refreshToken"];
+                if ([v isKindOfClass:NSString.class] && v.length > 8) refresh = v;
+            }
+        }
+    }
+    if (![refresh isKindOfClass:NSString.class] || refresh.length < 8) {
+        refresh = [self cookieValueNamed:@"refresh_token" inCookies:cookies];
+        if (refresh.length > 8) refresh = [refresh stringByRemovingPercentEncoding] ?: refresh;
+    }
+    cred.refreshToken = (refresh.length > 8) ? refresh : (old.refreshToken ?: @"");
+
     [self enrichCredential:cred fromStorage:storage];
     return cred;
 }

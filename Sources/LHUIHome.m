@@ -1488,7 +1488,7 @@ static NSString *LHFileNameForVariant(LHResolvedItem *item, LHMediaVariant *v) {
     [LHTools haptic];
     [LHTools toast:@"正在获取直链…"];
     __weak typeof(self) weakSelf = self;
-    [provider resolveDownload:entry session:session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
+    [provider resolveDownloadFresh:entry session:session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (url.length == 0) {

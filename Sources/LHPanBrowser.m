@@ -1057,7 +1057,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
 
     NSString *pid = self.session.providerId ?: @"";
     __weak typeof(self) weakSelf = self;
-    [self.provider resolveDownload:entry session:self.session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
+    [self.provider resolveDownloadFresh:entry session:self.session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (url.length == 0) {
@@ -1222,7 +1222,7 @@ static NSTimeInterval LHPanEntryTime(LHPanEntry *e) {
 
     LHPanEntry *e = list[index];
     __weak typeof(self) weakSelf = self;
-    [self.provider resolveDownload:e session:self.session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
+    [self.provider resolveDownloadFresh:e session:self.session completion:^(NSString *url, NSDictionary *headers, NSString *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (url.length) {

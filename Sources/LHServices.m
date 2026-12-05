@@ -345,6 +345,7 @@ static NSString *LHTitleFromHTML(NSString *html) {
 #pragma mark - 统一解析
 
 @interface LHResolver ()
++ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider completion:(LHResolveBlock)completion;
 + (void)resolveURLUncached:(NSString *)raw completion:(LHResolveBlock)completion;
 + (nullable LHResolvedItem *)cachedResolveForURL:(NSString *)url;
 + (void)storeResolve:(LHResolvedItem *)item forURL:(NSString *)url;
@@ -456,6 +457,21 @@ static const NSTimeInterval kLHResolveTTL = 120;
 + (void)resolvePanShare:(NSString *)url provider:(LHPanProvider *)provider completion:(LHResolveBlock)completion {
     if (!provider) { completion(nil, @"暂不支持该网盘"); return; }
 
+    NSString *pid = [[provider class] providerId];
+    // 登录态过期时先静默续一次：否则迅雷这类平台会直接 401，看起来像「分享打不开」
+    if ([LHPanKit tokenExpiredForProvider:pid]) {
+        [LHPanKit renewCredentialForProvider:pid completion:^(BOOL ok) {
+            [self resolvePanShareNow:url provider:provider completion:completion];
+        }];
+        return;
+    }
+    if ([LHPanKit credentialExpiringSoonForProvider:pid]) {
+        [LHPanKit renewCredentialForProvider:pid completion:nil];   // 后台续，不挡这次解析
+    }
+    [self resolvePanShareNow:url provider:provider completion:completion];
+}
+
++ (void)resolvePanShareNow:(NSString *)url provider:(LHPanProvider *)provider completion:(LHResolveBlock)completion {
     [provider openShare:url completion:^(LHPanSession *session, NSString *error) {
         if (!session) { completion(nil, error ?: @"网盘解析失败"); return; }
 
@@ -469,7 +485,7 @@ static const NSTimeInterval kLHResolveTTL = 120;
             LHPanEntry *e = [LHPanEntry new];
             e.entryId = session.extra[@"singleFileId"] ?: @"";
             e.name = session.title;
-            [provider resolveDownload:e session:session completion:^(NSString *dl, NSDictionary *headers, NSString *err) {
+            [provider resolveDownloadFresh:e session:session completion:^(NSString *dl, NSDictionary *headers, NSString *err) {
                 if (dl.length == 0) { completion(nil, err ?: @"获取直链失败"); return; }
                 LHMediaVariant *v = [LHMediaVariant new];
                 v.url = dl;
@@ -491,7 +507,7 @@ static const NSTimeInterval kLHResolveTTL = 120;
             if (entries.count == 1 && !entries.firstObject.folder) {
                 // 根目录只有一个文件：也直接当直链处理，省一次点击
                 LHPanEntry *only = entries.firstObject;
-                [provider resolveDownload:only session:session completion:^(NSString *dl, NSDictionary *headers, NSString *e2) {
+                [provider resolveDownloadFresh:only session:session completion:^(NSString *dl, NSDictionary *headers, NSString *e2) {
                     if (dl.length == 0) {
                         item.extras = @[@{@"name": only.name, @"detail": only.detail ?: @"", @"folder": @NO, @"entry": only}];
                         item.note = e2 ?: @"获取直链失败，可稍后重试";

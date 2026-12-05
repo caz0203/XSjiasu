@@ -66,6 +66,12 @@ NS_ASSUME_NONNULL_BEGIN
                 session:(LHPanSession *)session
              completion:(void (^)(NSString *_Nullable url, NSDictionary *_Nullable headers, NSString *_Nullable error))completion;
 
+/// 同上，但登录态临近失效时先静默续期一次。
+/// 「只登录一次就一直可用」靠的就是这里：不用用户重新扫码，也不打断下载。
+- (void)resolveDownloadFresh:(LHPanEntry *)entry
+                     session:(LHPanSession *)session
+                  completion:(void (^)(NSString *_Nullable url, NSDictionary *_Nullable headers, NSString *_Nullable error))completion;
+
 /// 没有登录态时给出的引导文案（nil 表示可直接匿名下载）
 - (nullable NSString *)loginHintForError:(NSString *)error;
 
@@ -87,6 +93,22 @@ NS_ASSUME_NONNULL_BEGIN
 /// 当前生效的 Cookie header：网页登录抓下来的优先，其次旧版手填
 + (nullable NSString *)cookieForProvider:(NSString *)providerId;
 
+#pragma mark 登录态长期有效
+
+/// 只丢掉失效的 Bearer，保留 Cookie（迅雷 token 过期但分享仍可匿名读）
++ (void)dropTokenForProvider:(NSString *)providerId;
+
+/// 登录态是否已过期（JWT 的 exp 已过，且 Cookie 里也没有可用的备用令牌）
++ (BOOL)tokenExpiredForProvider:(NSString *)providerId;
+
+/// 登录态是否在 12 小时内到期。用来提前续期，避免用户正好在过期那一刻失败。
++ (BOOL)credentialExpiringSoonForProvider:(NSString *)providerId;
+
+/// 静默续期：回网盘首页让网页自己的刷新逻辑换一张新票，再把新票存回本地。
+/// 不弹登录页、不需要用户操作；拿不到新票时回调 NO，调用方按原流程继续即可。
++ (void)renewCredentialForProvider:(NSString *)providerId
+                        completion:(nullable void (^)(BOOL ok))completion;
+
 @end
 
 #pragma mark - 登录凭据
@@ -96,6 +118,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *providerId;
 @property (nonatomic, copy) NSString *cookie;      // name=value; name2=value2
 @property (nonatomic, copy) NSString *token;       // 阿里 / 123 的 localStorage token
+@property (nonatomic, copy) NSString *refreshToken;  // 迅雷 OAuth 长期凭据，用来自动续期
 @property (nonatomic, copy) NSString *nickname;
 @property (nonatomic, copy) NSString *avatar;
 @property (nonatomic, copy) NSString *uid;
@@ -112,7 +135,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable LHPanCredential *)credentialForProvider:(NSString *)providerId;
 + (void)saveCredential:(LHPanCredential *)cred forProvider:(NSString *)providerId;
 + (void)clearCredentialForProvider:(NSString *)providerId;
-
 + (BOOL)isLoggedIn:(NSString *)providerId;
 /// 只清网页会话，保留本机凭据（重新登录换账号）
 + (void)purgeWebSessionForProvider:(NSString *)providerId completion:(nullable void (^)(void))completion;
